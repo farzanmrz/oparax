@@ -454,10 +454,24 @@ describe("settling an unconfirmed email", () => {
     expect(stored()).toMatchObject({ status: "sent", sent_at: "2026-11-27T11:00:04Z" });
   });
 
-  test("a repeat answered from the original send keeps the claim's time", async () => {
+  test("a successful repeat is dated by the provider's own send time", async () => {
+    const row = unconfirmed("2026-11-29T08:00:00Z");
+    setup({ email: row });
+    sendMessage.mockResolvedValue(sent("msg-9"));
+    getMessage.mockResolvedValueOnce({
+      ok: true,
+      value: { message_id: "msg-9", thread_id: "thr-1", timestamp: "2026-11-29T11:40:00Z" },
+    });
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(getMessage).toHaveBeenCalledWith("inbox-1", "msg-9");
+    expect(stored()).toMatchObject({ status: "sent", sent_at: "2026-11-29T11:40:00Z" });
+  });
+
+  test("a repeat whose message cannot be read keeps the claim's time", async () => {
     const row = unconfirmed("2026-11-29T11:00:00Z");
     setup({ email: row });
     sendMessage.mockResolvedValue(sent("msg-9"));
+    getMessage.mockResolvedValueOnce(refused("unclear", 500));
     await settleUnconfirmed(bot() as never, row as never);
     expect(stored()).toMatchObject({ status: "sent", sent_at: "2026-11-29T11:00:00Z" });
   });

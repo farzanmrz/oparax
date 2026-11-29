@@ -447,6 +447,15 @@ async function findInSentMail(
 }
 
 /**
+ * When a successful repeat's message left. The repeat may itself be the first delivery, hours after
+ * the claim, so the provider's own timestamp is used; the claim time only when it cannot be read.
+ */
+async function repeatSentAt(bot: Bot, email: Email, sent: Sent): Promise<string | undefined> {
+  const message = await getMessage(bot.inbox_id ?? "", sent.message_id);
+  return (message?.ok && message.value.timestamp) || (email.claimed_at ?? undefined);
+}
+
+/**
  * Settles one unconfirmed email. Inside the idempotency window the same call is repeated with the
  * same key and payload, and AgentMail answers the original message rather than sending again.
  * Outside it, only a complete listing of the sent mail with no match marks it failed.
@@ -461,9 +470,9 @@ export async function settleUnconfirmed(bot: Bot, email: Email, canDeliver = tru
     const answer = await deliver(bot, email);
     // Only a success is recorded. A rejected repeat (a 401, say) says nothing about the first
     // call, which may have gone out; 409 is a request still in flight or a changed payload. All
-    // stay unconfirmed, and the sent-mail check decides after the window. A repeat answered from
-    // the original send left at the claim, not now.
-    if (answer.ok) await record(bot, email, answer, "bot", email.claimed_at ?? undefined);
+    // stay unconfirmed, and the sent-mail check decides after the window.
+    if (answer.ok)
+      await record(bot, email, answer, "bot", await repeatSentAt(bot, email, answer.value));
     return;
   }
   const found = await findInSentMail(bot, email);
