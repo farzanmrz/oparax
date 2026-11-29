@@ -5,7 +5,10 @@ let db: FakeDb;
 let bot: Row;
 const reachComputer = vi.fn();
 const runningComputer = vi.fn();
+const liveSandbox = vi.fn();
 const proxy = vi.fn();
+// Every write into the computer and every grant, in order.
+const writes: string[] = [];
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
 vi.mock("@/lib/analytics/events", () => ({ track: () => {} }));
@@ -13,14 +16,19 @@ vi.mock("@/lib/owner", () => ({
   routeBot: async () => ({ user: { id: USER }, bot, supabase: db.client }),
 }));
 vi.mock("@/lib/computer/grant", () => ({
-  makeGrant: async () => ({ grant: "g", expiresAt: 0 }),
+  makeGrant: async (_vm: unknown, kind: string, epoch?: number) => {
+    writes.push(`grant ${kind} ${epoch ?? "-"}`);
+    return { grant: "g", expiresAt: 0 };
+  },
+  markEpoch: async (_vm: unknown, epoch: number) => void writes.push(`epochs/${epoch}`),
 }));
 vi.mock("@/lib/computer/sandbox", async (actual) => ({
   ...(await actual<typeof import("@/lib/computer/sandbox")>()),
   reachComputer: (...a: unknown[]) => reachComputer(...a),
   runningComputer: (...a: unknown[]) => runningComputer(...a),
-  writeState: async () => {},
-  removeState: async () => {},
+  liveSandbox: (...a: unknown[]) => liveSandbox(...a),
+  writeState: async (_vm: unknown, file: string) => void writes.push(file),
+  removeState: async (_vm: unknown, file: string) => void writes.push(`rm ${file}`),
 }));
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -76,6 +84,8 @@ beforeEach(() => {
     capped: false,
   });
   runningComputer.mockReset().mockResolvedValue(null);
+  liveSandbox.mockReset().mockResolvedValue(null);
+  writes.length = 0;
   proxy.mockReset();
   vi.stubGlobal("fetch", (...a: unknown[]) => proxy(...a));
   setup();
@@ -118,6 +128,23 @@ describe("take control", () => {
     const answer = await routes.control.POST(post({ take: true, epoch: 4 }), params);
     expect(await answer.json()).toMatchObject({ ok: true, epoch: 5 });
     expect(reachComputer).toHaveBeenCalledTimes(1);
+    // The move's epoch reaches the computer first, and the control grant carries it.
+    expect(writes).toEqual(["epochs/5", "owner-control", "grant control 5"]);
+  });
+
+  test("hand back marks its epoch on a running machine before anything else", async () => {
+    liveSandbox.mockResolvedValue({});
+    runningComputer.mockResolvedValue({ vm: {}, endpoint: "https://vm.example" });
+    const answer = await routes.control.POST(post({ take: false, epoch: 4 }), params);
+    expect(await answer.json()).toMatchObject({ ok: true, epoch: 5 });
+    expect(writes).toEqual(["epochs/5", "rm owner-control", "grant observe -"]);
+  });
+
+  test("hand back on a sleeping machine writes nothing into it", async () => {
+    const answer = await routes.control.POST(post({ take: false, epoch: 4 }), params);
+    expect(await answer.json()).toEqual({ ok: true, epoch: 5 });
+    expect(writes).toEqual([]);
+    expect(runningComputer).not.toHaveBeenCalled();
   });
 });
 

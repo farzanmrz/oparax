@@ -1,8 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { track } from "@/lib/analytics/events";
-import { makeGrant } from "@/lib/computer/grant";
-import { reachComputer, removeState, runningComputer, writeState } from "@/lib/computer/sandbox";
+import { makeGrant, markEpoch } from "@/lib/computer/grant";
+import {
+  liveSandbox,
+  reachComputer,
+  removeState,
+  runningComputer,
+  writeState,
+} from "@/lib/computer/sandbox";
 import { routeBot } from "@/lib/owner";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -54,15 +60,19 @@ export async function POST(request: Request, { params }: Params) {
   track("control_changed", { driver: take ? "owner" : "bot" }, user.id);
 
   if (reached?.ok) {
+    await markEpoch(reached.computer.vm, moved);
     // The bot's driver answers busy from the moment this file exists.
     await writeState(reached.computer.vm, "owner-control", String(Date.now()));
-    const { grant, expiresAt } = await makeGrant(reached.computer.vm, "control");
+    const { grant, expiresAt } = await makeGrant(reached.computer.vm, "control", moved);
     return NextResponse.json(
       { ok: true, endpoint: reached.computer.endpoint, grant, expiresAt, epoch: moved },
       noStore,
     );
   }
-  const running = await runningComputer(bot);
+  // Any machine that runs learns of the hand back, so a control grant still unredeemed is refused.
+  const live = await liveSandbox(bot.id);
+  if (live) await markEpoch(live, moved);
+  const running = live ? await runningComputer(bot) : null;
   if (!running) return NextResponse.json({ ok: true, epoch: moved }, noStore);
   // Removing the file closes every control socket, and the bot can act again.
   await removeState(running.vm, "owner-control");

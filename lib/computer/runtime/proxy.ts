@@ -21,6 +21,7 @@ const stateDir = path.join(os.homedir(), '.oparax');
 const configPath = path.join(stateDir, 'config.json');
 const grantsDir = path.join(stateDir, 'grants');
 const controlPath = path.join(stateDir, 'owner-control');
+const epochsDir = path.join(stateDir, 'epochs');
 const release = path.basename(__dirname);
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const GRANT_MS = ${VIEW_GRANT_SECONDS} * 1000;
@@ -53,7 +54,17 @@ function config() {
   return null;
 }
 
-// A grant is redeemed once: the rename takes its file away before it is read.
+// The newest control move's epoch: each take and hand back writes an empty file named by it.
+function newestEpoch() {
+  let newest = -1;
+  try {
+    for (const name of fs.readdirSync(epochsDir)) if (/^\d{1,15}$/.test(name)) newest = Math.max(newest, Number(name));
+  } catch {}
+  return newest;
+}
+
+// A grant is redeemed once: the rename takes its file away before it is read. A control grant
+// from before the newest control move is refused.
 function redeem(value, kinds) {
   if (!tokenPattern.test(value)) return null;
   const claim = path.join(stateDir, 'used-' + crypto.randomUUID());
@@ -62,6 +73,7 @@ function redeem(value, kinds) {
     const data = JSON.parse(fs.readFileSync(claim, 'utf8'));
     const now = Date.now();
     if (!kinds.includes(data.kind) || !Number.isSafeInteger(data.expiresAt) || data.expiresAt <= now || data.expiresAt > now + GRANT_MS + 5000) return null;
+    if (data.kind === 'control' && !(Number.isSafeInteger(data.epoch) && data.epoch >= newestEpoch())) return null;
     return { kind: data.kind };
   } catch {
     return null;

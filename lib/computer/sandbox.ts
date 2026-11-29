@@ -345,7 +345,7 @@ export async function runningComputer(
  * The sandbox only while it really runs with more than a moment left; null when it is stopped or
  * cannot be read. A stopped sandbox would resume on the next command, so it is checked first.
  */
-async function liveSandbox(botId: string): Promise<Sandbox | null> {
+export async function liveSandbox(botId: string): Promise<Sandbox | null> {
   try {
     const vm = await Sandbox.get({ name: computerName(botId), resume: false });
     return vm.status === "running" && (vm.expiresAt?.getTime() ?? 0) > Date.now() + 10_000
