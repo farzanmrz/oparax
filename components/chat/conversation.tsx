@@ -139,6 +139,7 @@ export function ChatConversation({
   composerRef,
   sayRef,
   onTurnEnd,
+  onAccepted,
   onToolDone,
 }: {
   readonly sessionId: string;
@@ -154,6 +155,8 @@ export function ChatConversation({
   readonly composerRef?: RefObject<ComposerHandle | null>;
   readonly sayRef?: RefObject<(text: string) => Promise<boolean>>;
   readonly onTurnEnd?: () => void;
+  /** Once Eve accepted a sent message, so the page can show the bot working. */
+  readonly onAccepted?: () => void;
   readonly onToolDone?: (name: string) => void;
 }) {
   const [failure, setFailure] = useState<"cap" | "failed" | null>(null);
@@ -190,6 +193,7 @@ export function ChatConversation({
       lastText.current = text;
       try {
         await agent.send(text);
+        onAccepted?.();
         return true;
       } catch (error) {
         setFailure(isCapError(error) ? "cap" : "failed");
@@ -197,7 +201,7 @@ export function ChatConversation({
         return false;
       }
     },
-    [agent, onTurnEnd],
+    [agent, onTurnEnd, onAccepted],
   );
 
   // The page's automatic messages wait while an open request would be withdrawn by them (S16).

@@ -28,7 +28,9 @@ export function BotChat({ initial }: { readonly initial: BotState }) {
     () => ({ state, refresh, held, say: (text: string) => sayRef.current(text) }),
     [state, refresh, held],
   );
-  const onTurnEnd = useCallback(() => void refresh(), [refresh]);
+  // The state is read again when a turn ends, when a message is accepted and after each tool call,
+  // so new cards and the computer panel appear as the bot works rather than at the next poll.
+  const reread = useCallback(() => void refresh(), [refresh]);
 
   const step = setupSteps.findIndex((item) => item.id === state.bot.setupState);
   const intro =
@@ -58,7 +60,9 @@ export function BotChat({ initial }: { readonly initial: BotState }) {
                 holdMessages={held}
                 composerRef={composer}
                 sayRef={sayRef}
-                onTurnEnd={onTurnEnd}
+                onTurnEnd={reread}
+                onAccepted={reread}
+                onToolDone={reread}
               />
             )}
           </ChatSession>

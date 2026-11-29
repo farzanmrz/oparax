@@ -61,7 +61,9 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
     () => ({ state, refresh, held: holdMessages, say: (text: string) => sayRef.current(text) }),
     [state, refresh, holdMessages],
   );
-  const onTurnEnd = useCallback(() => void refresh(), [refresh]);
+  // The state is read again when a turn ends, when a message is accepted and after each tool call,
+  // so new cards and the computer panel appear as the bot works rather than at the next poll.
+  const reread = useCallback(() => void refresh(), [refresh]);
 
   const show = useCallback((result: Posted, kind: ViewGrant["kind"]) => {
     const next = grantOf(result);
@@ -285,7 +287,9 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
                 capReached={state.limits.capReached}
                 holdMessages={holdMessages}
                 sayRef={sayRef}
-                onTurnEnd={onTurnEnd}
+                onTurnEnd={reread}
+                onAccepted={reread}
+                onToolDone={reread}
               />
             )}
           </ChatSession>
