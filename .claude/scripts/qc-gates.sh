@@ -32,6 +32,9 @@ else
   printf '%s\n' "$out" | grep -iE "error|failed" | head -20
 fi
 
+# Route types left by an earlier local dev server list pages that may no longer exist, and tsc
+# then fails on files nobody wrote (run 154, November 29, 2026). They are generated and git-ignored.
+rm -rf .next/dev/types
 echo "GATE tsc: running..."
 out="$(pnpm exec tsc --noEmit 2>&1)"; rc=$?
 if [ "$rc" -eq 0 ]; then

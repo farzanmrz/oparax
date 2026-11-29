@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Launch one component's $build in a detached Codex process in the feature checkout, then decide BUILT, PARKED
-or FAILED from the step commits and the PARKED:/FAILED: lines of the build's final report."""
+"""Launch one component's build in a detached headless session in the feature checkout (Claude Opus at high effort
+by default; owner, November 29, 2026), then decide BUILT, PARKED or FAILED from the step commits and the
+PARKED:/FAILED: lines of the build's final report."""
 import argparse
 import importlib.util
 import hashlib
@@ -23,7 +24,16 @@ lease_spec = importlib.util.spec_from_file_location('writer_lease', Path(__file_
 lease = importlib.util.module_from_spec(lease_spec)
 lease_spec.loader.exec_module(lease)
 
-MODELS = {name: COUNCIL_MODELS[name][1] for name in ('astra', 'sol')}
+MODELS = {name: COUNCIL_MODELS[name][1] for name in ('opus', 'astra', 'sol')}
+CLAUDE_MODELS = {'opus'}  # these run through `claude -p`; the others through `codex exec`
+# The owner's settings allow these tools; a headless build may commit, but never push, merge, move the
+# branch or write GitHub (the same fence as the run's QC session). Prompts are answered by nobody.
+CLAUDE_FLAGS = ['--effort', 'high', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none',
+                '--allowedTools', 'Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', 'Skill', 'Agent', 'WebFetch',
+                'WebSearch', 'ToolSearch', 'mcp__supabase__*',
+                '--disallowedTools', 'Bash(git push:*)', 'Bash(git merge:*)', 'Bash(git switch:*)',
+                'Bash(git checkout:*)', 'Bash(git reset:*)', 'Bash(gh issue comment:*)', 'Bash(gh issue edit:*)',
+                'Bash(gh issue close:*)', 'Bash(gh issue create:*)', 'Bash(gh pr:*)', 'Bash(gh api:*)']
 ACTIVE = {'STARTING', 'RUNNING'}
 # Tool configuration written mid-flow (Codex or Claude settings, hooks, rules, skills) is committed
 # instead of refusing the launch (owner decision 2026-09-06). Nothing is pushed: a build never pushes
@@ -140,7 +150,15 @@ def prompt_for(state):
     last = max(state['steps_done'], default=0)
     resume = (f'Steps 1 to {last} are already committed with Step trailers; previous work is preserved. '
               f'Continue from step {last + 1} and never redo a committed step.\n') if last else ''
-    return (f'$build {state["issue"]}\n\n'
+    if state['model'] in CLAUDE_MODELS:
+        # Typing /build in Claude Code is the manual entry that launches a worker; this session IS the worker.
+        head = (f'You are the launched build worker for issue {state["issue"]}; this text is the launcher\'s prompt.\n'
+                'Read `.agents/skills/build/SKILL.md` in this repository now, whole, and follow it from section 1 '
+                '(section 0\'s launch is already done; do not launch another build). Where it names a Codex '
+                '`$name` skill, use the Skill tool with the same name.\n\n')
+    else:
+        head = f'$build {state["issue"]}\n\n'
+    return (head +
             f'Component: {state["component"]}\n'
             f'Mode: {state["mode"]} (round {state["round"]})\n'
             f'Scope file: {state["scope"]}\n'
@@ -167,6 +185,9 @@ def skills_off():
 
 def command(state, job):
     repo = state['repo']
+    if state['model'] in CLAUDE_MODELS:
+        # The prompt arrives on stdin, as it does for Codex.
+        return ['claude', '-p', '--model', MODELS[state['model']], *CLAUDE_FLAGS]
     cmd = ['codex', 'exec', '-C', repo, '-m', MODELS[state['model']],
            '-c', 'model_reasoning_effort="high"', '--approve-for-me',
            # The project .codex layer (rules, hooks, config) loads only for a trusted path.
@@ -211,7 +232,8 @@ def run(job, lock_fd):
     child = None
     try:
         env = os.environ.copy()
-        env.pop('CLAUDECODE', None)
+        for marker in ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'):  # the child must not think it is nested in a session
+            env.pop(marker, None)
         env['OPARAX_WRITER_FD'] = str(lock.fileno())
         prompt = (job / 'prompt.txt').read_text()
         with (job / 'stderr.txt').open('w') as err, (job / 'events.jsonl').open('w') as out:
@@ -230,6 +252,16 @@ def run(job, lock_fd):
                     event = json.loads(line)
                 except ValueError:
                     continue
+                if state['model'] in CLAUDE_MODELS:
+                    if event.get('session_id') and not state.get('session_id'):
+                        state['session_id'] = event['session_id']
+                        write_state(job, state)
+                    if event.get('type') == 'result':
+                        completed = event.get('subtype') == 'success' and not event.get('is_error')
+                        (job / 'result.md').write_text(str(event.get('result') or ''))
+                        if not completed:
+                            state['error'] = event.get('result') or event.get('subtype')
+                    continue
                 if event.get('type') == 'thread.started':
                     state['session_id'] = event['thread_id']
                     write_state(job, state)
@@ -240,7 +272,7 @@ def run(job, lock_fd):
             rc = child.wait()
         result = job / 'result.md'
         if rc or not completed or not state.get('session_id') or not result.is_file() or not result.read_text().strip():
-            raise ValueError(f'Codex did not return a completed response (exit {rc}). {state.get("error") or ""}')
+            raise ValueError(f'The build session did not return a completed response (exit {rc}). {state.get("error") or ""}')
         status, reason = verdict(state, result.read_text())
         state.update(status=status, reason=reason, exit_code=rc, finished_at=time.time())
     except Exception as exc:
@@ -264,7 +296,7 @@ def launch(args):
     if not plan.is_file() or not plan.read_text().strip():
         raise ValueError(f'Missing plan slice: {plan}')
     if not (repo / '.agents/skills/build/SKILL.md').is_file():
-        raise ValueError('The Codex build skill is missing from this checkout.')
+        raise ValueError('The build skill (.agents/skills/build/SKILL.md) is missing from this checkout.')
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', args.component):
         raise ValueError('A component id is lowercase letters, digits and hyphens.')
     branch = git(repo, 'branch', '--show-current')
@@ -286,7 +318,7 @@ def launch(args):
     runs.mkdir(parents=True, exist_ok=True)
     if not args.dry_run:
         commit_tool_config(repo, args.issue)
-    if not (repo / '.codex/rules/default.rules').is_file():
+    if args.model not in CLAUDE_MODELS and not (repo / '.codex/rules/default.rules').is_file():
         raise ValueError('The project rules file .codex/rules/default.rules is missing from the checkout; '
                          'a build runs only under those rules.')
     mode, round_, scope = mode_of(repo, args.issue, args.component, plan)
@@ -352,8 +384,8 @@ def main():
     start.add_argument('--base-commit', help='persisted starting commit for this round or retry')
     start.add_argument('--plan', required=True, help='this component\'s plan slice file')
     start.add_argument('--repo', default='.')
-    start.add_argument('--model', type=str.lower, choices=list(MODELS), default='astra')
-    start.add_argument('--dry-run', action='store_true', help='validate the checkout and print the command, no Codex')
+    start.add_argument('--model', type=str.lower, choices=list(MODELS), default='opus')
+    start.add_argument('--dry-run', action='store_true', help='validate the checkout and print the command, no model session')
     for name in ('status', 'watch'):
         subs.add_parser(name).add_argument('--job', required=True)
     worker = subs.add_parser('_run')

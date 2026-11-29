@@ -332,10 +332,29 @@ class Run:
             qc.update(status='PASS', reviewed_commit=head, summary='gates green')
             self.log(unit, f'gates round {qc["round"]}: GREEN')
             return self.set_status(c, 'passed')
-        fails = [l for l in text.splitlines() if 'FAIL' in l or 'error' in l.lower()][:6]
-        qc.update(status='FAIL', summary='; '.join(fails)[:400])
+        fails = [l for l in text.splitlines() if 'FAIL' in l or 'error' in l.lower()]
+        summary = '; '.join(fails[:6])[:400] or 'no GATES line in the log'
+        qc.update(status='FAIL', summary=summary)
         self.log(unit, f'gates round {qc["round"]}: RED')
-        return self.set_status(c, 'blocked', 'gates red: ' + ('; '.join(fails)[:400] or 'no GATES line in the log'))
+        # Owner, November 29, 2026: a red check is the build's to solve, never a stop for him. The output goes
+        # back to the builder as a fix list; only fixes that stay red after every round end as a blocker.
+        if c['fix_rounds'] >= MAX_FIX_ROUNDS:
+            return self.set_status(c, 'blocked', f'gates still red after {MAX_FIX_ROUNDS} fix rounds: {summary}')
+        fix_list = REPO / f'.feature/fixes-{self.issue}-{c["id"]}.md'
+        previous = re.search(r'^Round:\s*(\d+)', fix_list.read_text() if fix_list.is_file() else '', re.M)
+        excerpt = '\n'.join('  ' + l for l in (fails or text.splitlines())[:40])
+        fix_list.write_text(
+            f'# Fix list for issue {self.issue}\n\nRound: {int(previous[1]) + 1 if previous else 1}\n\nStatus: pending\n\n'
+            '## Fix 1\n- file: (see the output below)\n- line: (see the output below)\n'
+            '- fix: Make `pnpm build` and `pnpm exec tsc --noEmit` both pass in this checkout. Find the cause of '
+            'each error below and correct it in the code this component owns, changing nothing else. An error '
+            'that comes from a stale generated file under `.next/` is solved by deleting that generated folder, '
+            'not by editing code.\n'
+            '- owner: The automatic build and type check failed after this component was built; this makes them pass.\n\n'
+            f'Check output:\n\n{excerpt}\n')
+        if stop:
+            return self.set_status(c, 'needs-fix')
+        return self.launch_fixes(c)
 
     def poll_qc(self, c=None, stop=False):
         if self.gates_only(c):
@@ -547,6 +566,31 @@ def resume(args):
     launch_loop(args.issue, lock, token)
 
 
+def retry(args):
+    """Continue a run that ended with blocked components: a component stopped by a red check is checked again at
+    the current commit (and fixed by the builder if still red), and the ones that waited on it are queued again."""
+    run = Run(args.issue, Real())
+    if run.state['status'] == 'running':
+        raise ValueError('This run is still running.')
+    main_checkout_ready(args.issue)
+    if run.plan_changed():
+        raise ValueError('The plan file changed since the run was approved; start a new run from the new plan.')
+    lock, token = take_lock(args.issue, run.state['run_id'])
+    stop_file(args.issue).unlink(missing_ok=True)
+    for c in run.by_status('blocked'):
+        error = c['last_error'] or ''
+        if error.startswith('gates'):
+            c['head_commit'] = run.head(REPO)
+            run.set_status(c, 'built')
+        elif error.startswith('waits on'):
+            run.set_status(c, 'planned')
+    run.state['status'] = 'running'
+    run.state.pop('finished_at', None)
+    run.log('run', 'retried')
+    run.save()
+    launch_loop(args.issue, lock, token)
+
+
 def loop(args):
     lock = os.fdopen(args.lock_fd, 'a')  # inherited from start or resume; held until this loop ends
     run = Run(args.issue, Real())
@@ -594,7 +638,7 @@ def stop(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='action', required=True)
-    actions = {'start': start, 'resume': resume, 'status': status, 'stop': stop, '_loop': loop}
+    actions = {'start': start, 'resume': resume, 'retry': retry, 'status': status, 'stop': stop, '_loop': loop}
     for name in actions:
         sub = subs.add_parser(name)
         sub.add_argument('--issue', type=int, required=True)

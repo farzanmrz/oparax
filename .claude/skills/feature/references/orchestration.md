@@ -4,9 +4,9 @@ Owner, September 28: "My involvement should only be planning it all out once." `
 
 ## For the owner
 
-The supervisor builds the components one at a time in dependency order, in this checkout on `ft/<N>` or `bf/<N>`, each on Astra High with one commit per numbered step. One writer, no worktrees and no parallel builds, because every failure so far came from several writers in one checkout (owner, October 2: "Worktree is not allowed, parallel is not allowed"). Research and review lanes still run in parallel, read-only.
+The supervisor builds the components one at a time in dependency order, in this checkout on `ft/<N>` or `bf/<N>`, each on Opus High (owner, November 29, 2026: "build begins with an Opus agent on high"; Astra High before that) with one commit per numbered step. One writer, no worktrees and no parallel builds, because every failure so far came from several writers in one checkout (owner, October 2: "Worktree is not allowed, parallel is not allowed"). Research and review lanes still run in parallel, read-only.
 
-After each component it runs build and typecheck. Red blocks that component and everything that depends on it; independent components continue. A parked question keeps the work done behind its default and lets independent components continue.
+After each component it runs build and typecheck. Red is the build's to solve, never a stop for the owner (owner, November 29, 2026: "this is something I want the build to solve on its own... they should see the finished results"): the check's output goes back to the builder as a fix list, then the checks run again, at most three fix rounds. Only a component still red after those blocks itself and everything that depends on it; independent components continue. A parked question keeps the work done behind its default and lets independent components continue.
 
 When every component is in, one independent whole-branch QC runs the five lanes plus its own pass on the diff and the screenshots. Fixes go straight back to a fix build in this checkout, then gates and QC again, at most three fix rounds before a concrete blocker. A PASS must name the commit it reviewed, still at HEAD; only then does the supervisor post that proof on the issue and push the branch. It never ships, closes the issue or promotes.
 
@@ -27,4 +27,4 @@ Result: PASS
 ```
 
 A fix build's report never substitutes for this proof.
-- **Commands.** `status` reads progress; `stop` lets the current job finish and starts nothing new; `resume` continues an interrupted or stopped run but never retries a failed, blocked or parked component. Recovering one is a separately scoped build and review in this checkout, never a hand-edited state.
+- **Commands.** `status` reads progress; `stop` lets the current job finish and starts nothing new; `resume` continues an interrupted or stopped run but never retries a failed, blocked or parked component. `retry` continues a run that ended with blocked components: one stopped by a red check is checked again at the current commit and the ones that waited on it are queued again. Recovering a failed or parked one is a separately scoped build and review in this checkout, never a hand-edited state.

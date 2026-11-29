@@ -15,7 +15,7 @@ A manual `$build <N>` or `/build <N> <component>` only launches; it never edits 
 python3 .claude/scripts/build-launch.py launch --issue <N> --component <id-or-integration> --plan <absolute scope path>
 ```
 
-Use the component slice, or `.feature/plan-<N>.md` for `integration`; the launcher picks a pending amendment or fix list itself and runs Astra High (a model override needs the owner's explicit request). Report the real job status and stop. If the scope is ambiguous, resolve it from his request and the pending records rather than starting several jobs.
+Use the component slice, or `.feature/plan-<N>.md` for `integration`; the launcher picks a pending amendment or fix list itself and runs Opus High (owner, November 29, 2026; a model override needs the owner's explicit request). Report the real job status and stop. If the scope is ambiguous, resolve it from his request and the pending records rather than starting several jobs.
 
 Only a launched worker follows the sections below. It requires the launcher's prompt (component, mode, scope, fixed base) and a matching job under `.feature/build-runs/` whose run id matches the active writer metadata; `writer-lease.py verify` checks that against the held lease. A tool may close inherited descriptors before a shell starts, so a missing shell descriptor is not lost ownership. If launch provenance or ownership cannot be established, STOP before editing.
 

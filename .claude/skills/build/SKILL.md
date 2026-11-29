@@ -9,6 +9,6 @@ disable-model-invocation: true
 
 # Build (Claude Code entry point)
 
-The build skill is one file shared with Codex. Read `.agents/skills/build/SKILL.md` in this repository now, whole, and follow it for issue N and that component. A manual invocation follows its section 0: it launches the leased Astra High worker and does not implement the code on this host's model.
+The build skill is one file shared with Codex. Read `.agents/skills/build/SKILL.md` in this repository now, whole, and follow it for issue N and that component. A manual invocation follows its section 0: it launches the leased Opus High worker and does not implement the code in this session.
 
 One difference in mechanics: where the canonical file names a Codex `$name` invocation (`$vercel:nextjs`, `$supabase:supabase`), use the Skill tool with the same name (`vercel:nextjs`, `supabase`). `vercel:shadcn` means the official global `shadcn`; do not load both.
