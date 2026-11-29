@@ -65,8 +65,8 @@ export function EmailCard({ emailId }: { readonly emailId: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const email = state.emails.find((row) => row.id === emailId);
   if (!email) return null;
-  const editable = email.status === "draft" || email.status === "failed";
-  if (editing && !editable) setEditing(null);
+  // Only a draft can be edited: an email that failed meanwhile closes the editor and shows Retry.
+  if (editing && email.status !== "draft") setEditing(null);
   else if (editing?.stale && editing.version === null) {
     setEditing({ ...editing, version: email.version });
   }

@@ -102,6 +102,20 @@ describe("saving an email edited in another tab meanwhile", () => {
     root.unmount();
   });
 
+  test("an email that failed meanwhile closes the editor and shows Retry and Discard", async () => {
+    afterRefresh = draft({ status: "failed", error: "notSent", version: 3 });
+    const root = createRoot(container);
+    await act(async () => root.render(<Harness initial={draft()} />));
+    await click(chat.edit);
+    answers.push({ ok: false, error: "stale" });
+    await click(chat.saveChanges);
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(button(chat.retry)).toBeTruthy();
+    expect(button(chat.discard)).toBeTruthy();
+    expect(button(chat.saveChanges)).toBeUndefined();
+    root.unmount();
+  });
+
   test("when the newer version cannot be read, the editor keeps its version and says so", async () => {
     afterRefresh = draft({ body: "Newer body", version: 3 });
     const root = createRoot(container);
