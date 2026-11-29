@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { decidePerson, routePerson } from "@/lib/people/people";
+import { decidePerson, routePerson } from "@/lib/people/decide";
 
 type Params = { params: Promise<{ botId: string; personId: string }> };
 
