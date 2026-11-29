@@ -10,11 +10,15 @@ import { ReplyCard } from "@/components/chat/small-cards";
  * What happened outside a turn, above the composer: timed follow-ups that wait for the owner,
  * a follow-up that could not be written, and replies not yet seen.
  */
+/** Spam, unverified and stranger mail is stored as `other` and is never shown as a reply. */
+const SHOWN_KINDS = new Set(["reply", "bounce"]);
+
 export function Tray() {
   const { state } = useChatCards();
+  const real = state.replies.filter((reply) => SHOWN_KINDS.has(reply.kind));
   // A reply stays in the tray for this visit after it is marked seen, so it does not vanish.
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
-  const fresh = state.replies.filter((reply) => reply.seenAt === null && !shown.has(reply.ref));
+  const fresh = real.filter((reply) => reply.seenAt === null && !shown.has(reply.ref));
   if (fresh.length > 0) setShown(new Set([...shown, ...fresh.map((reply) => reply.ref)]));
 
   const timed = state.emails.filter(
@@ -24,7 +28,7 @@ export function Tray() {
   const failed = state.followUps.filter(
     (followUp) => followUp.status === "cancelled" && followUp.cancelReason === "failed",
   );
-  const replies = state.replies.filter((reply) => reply.seenAt === null || shown.has(reply.ref));
+  const replies = real.filter((reply) => reply.seenAt === null || shown.has(reply.ref));
   if (timed.length + failed.length + replies.length === 0) return null;
 
   return (
