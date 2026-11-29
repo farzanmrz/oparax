@@ -50,13 +50,14 @@ async function removeRow(bot: Bot): Promise<void> {
 /**
  * Deletes the row (its children cascade) only once AgentMail answers that the inbox is gone, so
  * the bot keeps its place until the address is free. The mail job repeats this until then.
+ * "failed" is an AgentMail call that did not answer, told apart from expected waiting.
  */
-export async function finishDeletion(bot: Bot): Promise<"deleted" | "waiting"> {
+export async function finishDeletion(bot: Bot): Promise<"deleted" | "waiting" | "failed"> {
   let inboxId = bot.inbox_id;
   if (!inboxId) {
     // A create that never answered may still have made an inbox under this bot's client id.
     const found = await findInboxByClientId(clientIdOf(bot.id));
-    if (!found.ok) return "waiting";
+    if (!found.ok) return "failed";
     const claimedAt = bot.inbox_claimed_at ? Date.parse(bot.inbox_claimed_at) : 0;
     if (!found.value) {
       if (Date.now() - claimedAt < INBOX_STALE_SECONDS * 1000) return "waiting";
@@ -71,9 +72,12 @@ export async function finishDeletion(bot: Bot): Promise<"deleted" | "waiting"> {
     await removeRow(bot);
     return "deleted";
   }
+  const deleting = (answer: { ok: boolean; status?: number; code?: string | null }) =>
+    !answer.ok && answer.status === 409 && answer.code === "resource_deleting";
+  if (!current.ok) return deleting(current) ? "waiting" : "failed";
   // Still there and not already being deleted: ask again (202 starts it in the background).
-  if (current.ok) await deleteInbox(inboxId);
-  return "waiting";
+  const asked = await deleteInbox(inboxId);
+  return asked.ok || deleting(asked) ? "waiting" : "failed";
 }
 
 /** The delete in the instructions panel, after the owner typed the bot's name. */

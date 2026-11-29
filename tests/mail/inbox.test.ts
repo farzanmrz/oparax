@@ -199,11 +199,11 @@ describe("a bot left creating", () => {
     expect(stored().inbox_state).toBe("creating");
   });
 
-  test("an unclear lookup stays pending", async () => {
+  test("an unclear lookup stays creating and reads as failed, not waiting", async () => {
     const row = creating(500);
     setup(row);
     findInboxByClientId.mockResolvedValue(refused("unclear", 500));
-    expect(await settleCreating(row as never)).toBe("pending");
+    expect(await settleCreating(row as never)).toBe("failed");
     expect(stored().inbox_state).toBe("creating");
   });
 

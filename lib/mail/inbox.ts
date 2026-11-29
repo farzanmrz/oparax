@@ -88,9 +88,13 @@ async function adopt(bot: Bot, inbox: Inbox, claimedAt: string | null): Promise<
  * A `creating` bot whose answer never came back: AgentMail is asked by client id, never by
  * address. Found: adopted. Not found once `INBOX_STALE_SECONDS` have passed: the place is freed.
  */
-export async function settleCreating(bot: Bot): Promise<"adopted" | "released" | "pending"> {
+export async function settleCreating(
+  bot: Bot,
+): Promise<"adopted" | "released" | "pending" | "failed"> {
   const found = await findInboxByClientId(clientIdOf(bot.id));
-  if (!found.ok) return "pending";
+  // A lookup AgentMail did not answer leaves the bot creating, and is told apart from waiting so
+  // the mail job shows a failed run.
+  if (!found.ok) return "failed";
   if (found.value) {
     await adopt(bot, found.value, bot.inbox_claimed_at);
     return "adopted";
@@ -113,7 +117,7 @@ export async function createBotInbox(
   }
   if (bot.inbox_state === "creating") {
     const settled = await settleCreating(bot);
-    if (settled === "pending") return { ok: false, error: "inboxFailed" };
+    if (settled === "pending" || settled === "failed") return { ok: false, error: "inboxFailed" };
     if (settled === "adopted") {
       const { data, error } = await createAdminClient()
         .from("bots")

@@ -75,6 +75,8 @@ const stored = () => db.find("emails", EMAIL) ?? {};
 
 beforeEach(() => {
   for (const fn of [getInbox, deleteInbox, findInboxByClientId, track, eve]) fn.mockReset();
+  // AgentMail accepts a delete with 202 and no body.
+  deleteInbox.mockResolvedValue({ ok: true, value: null });
   vi.stubEnv("BOT_SESSION_SECRET", "s".repeat(32));
   eve.mockResolvedValue(new Response("{}"));
   vi.stubGlobal("fetch", (...a: unknown[]) => eve(...a));
@@ -210,12 +212,26 @@ describe("deleting a bot", () => {
     expect(db.find("bots", BOT)).toBeDefined();
   });
 
-  test("an unclear answer keeps the row", async () => {
+  test("an unclear answer keeps the row and reads as failed, not waiting", async () => {
     setup();
     const marked = { ...botRow(), deleting_at: "2026-11-29T10:00:00Z", inbox_state: "deleting" };
     Object.assign(db.find("bots", BOT) ?? {}, marked);
     getInbox.mockResolvedValue({ ok: false, kind: "unclear", status: 500, code: null });
-    expect(await finishDeletion(marked as never)).toBe("waiting");
+    expect(await finishDeletion(marked as never)).toBe("failed");
     expect(db.find("bots", BOT)).toBeDefined();
+  });
+
+  test("an inbox already being deleted is waiting, not failed", async () => {
+    setup();
+    const marked = { ...botRow(), deleting_at: "2026-11-29T10:00:00Z", inbox_state: "deleting" };
+    Object.assign(db.find("bots", BOT) ?? {}, marked);
+    getInbox.mockResolvedValue({
+      ok: false,
+      kind: "unclear",
+      status: 409,
+      code: "resource_deleting",
+    });
+    expect(await finishDeletion(marked as never)).toBe("waiting");
+    expect(deleteInbox).not.toHaveBeenCalled();
   });
 });

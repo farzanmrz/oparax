@@ -62,11 +62,21 @@ export async function runMail(userId?: string): Promise<number> {
   });
   failed += unsynced;
   failed += await each(ready, "settle", (bot) => settleBot(bot, synced.has(bot.id)));
-  failed += await each(creating, "creating", settleCreating);
+  // An AgentMail call that failed is counted and reported, apart from expected waiting; every bot
+  // is still processed.
+  failed += await each(creating, "creating", async (bot) => {
+    if ((await settleCreating(bot)) === "failed") {
+      throw new Error("mail job: the inbox lookup did not answer");
+    }
+  });
   failed += await each(
     bots.filter((bot) => bot.deleting_at),
     "delete",
-    finishDeletion,
+    async (bot) => {
+      if ((await finishDeletion(bot)) === "failed") {
+        throw new Error("mail job: the inbox deletion check did not answer");
+      }
+    },
   );
   return failed;
 }

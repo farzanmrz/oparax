@@ -60,4 +60,24 @@ describe("the mail job", () => {
     expect(await answer.json()).toEqual({ ok: false, failed: 2 });
     expect(db.rpc.mock.calls.map(([name]) => name)).toContain("sb_release_run");
   });
+
+  test("an outage during inbox setup or bot deletion makes the run answer 500; every bot is still processed", async () => {
+    const old = new Date(Date.now() - 3600_000).toISOString();
+    db.rows("bots").push(
+      {
+        id: "b-1",
+        user_id: "u-1",
+        inbox_id: null,
+        inbox_state: "creating",
+        inbox_claimed_at: old,
+        deleting_at: null,
+      },
+      { id: "b-2", user_id: "u-2", inbox_id: "inbox-2", inbox_state: "deleting", deleting_at: old },
+      { id: "b-3", user_id: "u-3", inbox_id: "inbox-3", inbox_state: "deleting", deleting_at: old },
+    );
+    agentmail.mockImplementation(async () => new Response("down", { status: 503 }));
+    const answer = await call("Bearer s3cret-value");
+    expect(answer.status).toBe(500);
+    expect(await answer.json()).toEqual({ ok: false, failed: 3 });
+  });
 });
