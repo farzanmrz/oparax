@@ -12,6 +12,9 @@ type Params = { params: Promise<{ botId: string }> };
 export async function POST(_request: Request, { params }: Params) {
   const owned = await routeBot((await params).botId);
   if (owned instanceof NextResponse) return owned;
+  if (owned.bot.deleting_at) {
+    return NextResponse.json({ ok: false, error: "not_found" }, { status: 404 });
+  }
   const reached = await reachComputer(owned.bot);
   if (!reached.ok) return NextResponse.json({ ok: false, error: reached.error });
   const { data: row, error } = await owned.supabase

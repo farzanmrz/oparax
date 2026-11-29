@@ -20,6 +20,7 @@ function empty() {
 export async function GET(_request: Request, { params }: Params) {
   const owned = await routeBot((await params).botId);
   if (owned instanceof NextResponse) return owned;
+  if (owned.bot.deleting_at) return empty();
   const { data: row, error } = await owned.supabase
     .from("computers")
     .select("status, granted_until, endpoint, filling, updated_at")

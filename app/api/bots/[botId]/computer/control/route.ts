@@ -18,10 +18,26 @@ const noStore = { headers: { "cache-control": "no-store" } };
 export async function POST(request: Request, { params }: Params) {
   const owned = await routeBot((await params).botId);
   if (owned instanceof NextResponse) return owned;
+  if (owned.bot.deleting_at) {
+    return NextResponse.json({ ok: false, error: "not_found" }, { status: 404 });
+  }
   const body = bodySchema.safeParse(await request.json().catch(() => null));
   if (!body.success) return NextResponse.json({ ok: false, error: "invalid" }, { status: 400 });
   const { take, epoch } = body.data;
   const { bot, user } = owned;
+
+  // A stale tab is refused before anything can start or extend the computer; sb_move_control
+  // below still makes the final check against a newer move.
+  const { data: row, error: rowError } = await owned.supabase
+    .from("computers")
+    .select("epoch")
+    .eq("bot_id", bot.id)
+    .maybeSingle();
+  if (rowError) throw new Error(`computer control: row read failed: ${rowError.message}`);
+  // A bot with no computer row yet starts at the column's default epoch, 0.
+  if ((row?.epoch ?? 0) !== epoch) {
+    return NextResponse.json({ ok: false, error: "stale" }, { status: 409 });
+  }
 
   const reached = take ? await reachComputer(bot) : null;
   if (reached && !reached.ok) return NextResponse.json({ ok: false, error: reached.error });

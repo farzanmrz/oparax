@@ -17,6 +17,9 @@ const activitySchema = z.object({ lastInput: z.number() });
 export async function POST(request: Request, { params }: Params) {
   const owned = await routeBot((await params).botId);
   if (owned instanceof NextResponse) return owned;
+  if (owned.bot.deleting_at) {
+    return NextResponse.json({ ok: false, error: "not_found" }, { status: 404 });
+  }
   const body = bodySchema.safeParse(await request.json().catch(() => null));
   if (!body.success) return NextResponse.json({ ok: false, error: "invalid" }, { status: 400 });
 

@@ -1,0 +1,120 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { type FakeDb, fakeDb, type Row } from "../fakes/db";
+
+let db: FakeDb;
+let bot: Row;
+const reachComputer = vi.fn();
+const runningComputer = vi.fn();
+const proxy = vi.fn();
+
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
+vi.mock("@/lib/analytics/events", () => ({ track: () => {} }));
+vi.mock("@/lib/owner", () => ({
+  routeBot: async () => ({ user: { id: USER }, bot, supabase: db.client }),
+}));
+vi.mock("@/lib/computer/grant", () => ({
+  makeGrant: async () => ({ grant: "g", expiresAt: 0 }),
+}));
+vi.mock("@/lib/computer/sandbox", async (actual) => ({
+  ...(await actual<typeof import("@/lib/computer/sandbox")>()),
+  reachComputer: (...a: unknown[]) => reachComputer(...a),
+  runningComputer: (...a: unknown[]) => runningComputer(...a),
+  writeState: async () => {},
+  removeState: async () => {},
+}));
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const BOT = "33333333-3333-4333-8333-333333333333";
+const NOW = new Date("2026-11-29T12:00:00Z");
+
+const routes = {
+  open: await import("@/app/api/bots/[botId]/computer/open/route"),
+  control: await import("@/app/api/bots/[botId]/computer/control/route"),
+  extend: await import("@/app/api/bots/[botId]/computer/extend/route"),
+  preview: await import("@/app/api/bots/[botId]/computer/preview/route"),
+};
+
+const params = { params: Promise.resolve({ botId: BOT }) };
+const post = (body: unknown) =>
+  new Request("http://x/", { method: "POST", body: JSON.stringify(body) });
+
+function computer(patch: Row = {}): Row {
+  return {
+    bot_id: BOT,
+    user_id: USER,
+    status: "ready",
+    driver: "owner",
+    epoch: 4,
+    granted_until: new Date(NOW.getTime() + 5 * 60_000).toISOString(),
+    endpoint: "https://vm.example",
+    filling: false,
+    updated_at: NOW.toISOString(),
+    ...patch,
+  };
+}
+
+function setup(row: Row | null = computer()) {
+  bot = { id: BOT, user_id: USER, deleting_at: null };
+  db = fakeDb({ tables: { computers: row ? [row] : [] } });
+  db.on("sb_move_control", (args) => {
+    const stored = db.rows("computers")[0];
+    if (!stored || stored.epoch !== args.p_epoch) return null;
+    stored.epoch = Number(stored.epoch) + 1;
+    stored.driver = args.p_to;
+    return stored.epoch;
+  });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  vi.stubEnv("BOT_SESSION_SECRET", "s".repeat(32));
+  reachComputer.mockReset().mockResolvedValue({
+    ok: true,
+    computer: { vm: {}, endpoint: "https://vm.example" },
+  });
+  runningComputer.mockReset().mockResolvedValue(null);
+  proxy.mockReset();
+  vi.stubGlobal("fetch", (...a: unknown[]) => proxy(...a));
+  setup();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe("a bot being deleted", () => {
+  beforeEach(() => {
+    bot.deleting_at = NOW.toISOString();
+  });
+
+  test("open, control and extend answer not found and start nothing", async () => {
+    expect((await routes.open.POST(post({}), params)).status).toBe(404);
+    expect((await routes.control.POST(post({ take: true, epoch: 4 }), params)).status).toBe(404);
+    expect((await routes.extend.POST(post({ epoch: 4 }), params)).status).toBe(404);
+    expect(reachComputer).not.toHaveBeenCalled();
+  });
+
+  test("the preview shows no picture and asks no computer", async () => {
+    expect((await routes.preview.GET(new Request("http://x/"), params)).status).toBe(204);
+    expect(proxy).not.toHaveBeenCalled();
+  });
+});
+
+describe("take control", () => {
+  test("a stale epoch is refused and starts nothing", async () => {
+    const answer = await routes.control.POST(post({ take: true, epoch: 3 }), params);
+    expect(answer.status).toBe(409);
+    expect(await answer.json()).toEqual({ ok: false, error: "stale" });
+    expect(reachComputer).not.toHaveBeenCalled();
+    expect(db.rows("computers")[0].epoch).toBe(4);
+  });
+
+  test("the current epoch starts the computer and moves control", async () => {
+    const answer = await routes.control.POST(post({ take: true, epoch: 4 }), params);
+    expect(await answer.json()).toMatchObject({ ok: true, epoch: 5 });
+    expect(reachComputer).toHaveBeenCalledTimes(1);
+  });
+});
