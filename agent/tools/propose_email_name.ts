@@ -1,0 +1,49 @@
+import { defineDynamic, defineTool } from "eve/tools";
+import { z } from "zod";
+import { botOf, principalOf } from "@/lib/agent/ctx";
+import { EMAIL_LOCAL_MAX, EMAIL_LOCAL_MIN, emailLocalSchema } from "@/lib/mail/inbox";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+const proposeEmailName = defineTool({
+  description: [
+    "Shows the owner a card that proposes the email name for this bot's own inbox, which the owner can change and then create.",
+    "Use it once in a new bot's setup, at the how to send step, after who to find and where to look are settled.",
+    `Pass local as the part before the at sign: ${EMAIL_LOCAL_MIN} to ${EMAIL_LOCAL_MAX} lowercase letters, digits, dots or hyphens, starting with a letter, such as the owner's first name.`,
+    "It returns that the card is shown; the owner creates the inbox on it, and the address can never be changed afterwards.",
+  ].join(" "),
+  inputSchema: z.object({ local: z.string().min(1).max(200) }),
+  async execute({ local }, ctx) {
+    const { bot } = await botOf(ctx);
+    if (bot.email_address || bot.inbox_state === "ready") {
+      return `REFUSED: this bot already has its address, ${bot.email_address ?? "set"}. It cannot be changed.`;
+    }
+    const parsed = emailLocalSchema.safeParse(local);
+    if (!parsed.success) {
+      return `REFUSED: the email name must be ${EMAIL_LOCAL_MIN} to ${EMAIL_LOCAL_MAX} lowercase letters, digits, dots or hyphens and start with a letter. Call propose_email_name again with a name that fits.`;
+    }
+    return {
+      card: "email_name",
+      suggested: parsed.data,
+      text: "The card is shown. Wait for the owner to create the inbox on it.",
+    };
+  },
+});
+
+// Offered only in a bot's chat while its setup is at the how to send step; the read is memoized
+// on the turn, so one turn sees one answer.
+export default defineDynamic(async (ctx) => {
+  const principal = principalOf(ctx.session.auth);
+  if (principal?.mode !== "bot" || !principal.botId) return null;
+  const botId = principal.botId;
+  const step = await ctx.memo(["setup-step", ctx.turn?.id ?? null], async () => {
+    const { data, error } = await createAdminClient()
+      .from("bots")
+      .select("setup_state")
+      .eq("id", botId)
+      .eq("user_id", principal.userId)
+      .maybeSingle();
+    if (error) throw new Error(`propose_email_name: bot read failed: ${error.message}`);
+    return data?.setup_state ?? null;
+  });
+  return step === "send" ? proposeEmailName : null;
+});
