@@ -1,12 +1,14 @@
 import "server-only";
 
 import {
+  ANSWERED_REPLY_CHARS,
   DAILY_CAP_USD,
   FIRST_EMAILS_PER_BOT_PER_DAY,
   FOLLOW_UP_DAYS,
   LINKEDIN_PROFILES_PER_DAY,
   MAX_FOLLOW_UPS,
 } from "@/lib/limits";
+import { providerId } from "@/lib/mail/ingest";
 import { readMemory } from "@/lib/memory/memory";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { overCap } from "@/lib/usage/ledger";
@@ -108,6 +110,7 @@ type Person = {
 };
 
 function personLines(
+  botId: string,
   people: Person[],
   emails: {
     id: string;
@@ -119,8 +122,10 @@ function personLines(
     subject: string;
     sent_at: string | null;
     created_at: string;
+    in_reply_to: string | null;
   }[],
   replies: {
+    id: string;
     ref: string;
     person_id: string | null;
     from_address: string;
@@ -129,8 +134,16 @@ function personLines(
     text: string;
   }[],
 ): string[] {
+  // A reply is answered once an email (not discarded or failed) is written in reply to it.
+  const answered = new Set(
+    emails
+      .filter((email) => email.in_reply_to && email.status !== "failed")
+      .map((email) => email.in_reply_to),
+  );
   return people.flatMap((person) => {
-    const latest = replies.find((reply) => reply.person_id === person.id);
+    // Newest first. The newest and every unanswered one are shown whole, so "Draft a reply" on any
+    // of them has its text; older answered ones are cut short.
+    const theirs = replies.filter((reply) => reply.person_id === person.id);
     return [
       tag("person", {
         id: person.id,
@@ -159,21 +172,22 @@ function personLines(
             email.subject,
           ),
         ),
-      ...(latest
-        ? [
-            tag(
-              "reply",
-              {
-                ref: latest.ref,
-                person: person.id,
-                kind: latest.kind,
-                from: latest.from_address,
-                received: latest.received_at.slice(0, 10),
-              },
-              latest.text,
-            ),
-          ]
-        : []),
+      ...theirs.map((reply, index) => {
+        const whole = index === 0 || !answered.has(providerId(botId, reply.id));
+        return tag(
+          "reply",
+          {
+            ref: reply.ref,
+            person: person.id,
+            kind: reply.kind,
+            from: reply.from_address,
+            received: reply.received_at.slice(0, 10),
+          },
+          whole || reply.text.length <= ANSWERED_REPLY_CHARS
+            ? reply.text
+            : `${reply.text.slice(0, ANSWERED_REPLY_CHARS)}...`,
+        );
+      }),
     ];
   });
 }
@@ -210,16 +224,20 @@ export async function recordsContext(userId: string, botId: string): Promise<str
       .order("created_at"),
     admin
       .from("emails")
-      .select("id, person_id, kind, status, held, to_address, subject, sent_at, created_at")
+      .select(
+        "id, person_id, kind, status, held, to_address, subject, sent_at, created_at, in_reply_to",
+      )
       .eq("bot_id", botId)
       .eq("user_id", userId)
       .neq("status", "discarded")
       .order("created_at"),
     admin
       .from("inbound_messages")
-      .select("ref, person_id, from_address, kind, received_at, text")
+      .select("id, ref, person_id, from_address, kind, received_at, text")
       .eq("bot_id", botId)
       .eq("user_id", userId)
+      // Only replies: a later bounce or other message never hides what the person wrote.
+      .eq("kind", "reply")
       .order("received_at", { ascending: false }),
     admin
       .from("follow_ups")
@@ -236,7 +254,7 @@ export async function recordsContext(userId: string, botId: string): Promise<str
 
   return [
     "<records>",
-    ...personLines(people.data, emails.data, replies.data),
+    ...personLines(botId, people.data, emails.data, replies.data),
     ...followUps.data.map((followUp) =>
       tag("follow_up", {
         id: followUp.id,
