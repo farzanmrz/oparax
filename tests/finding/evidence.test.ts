@@ -55,6 +55,19 @@ describe("the evidence check", () => {
     expect(checkEvidence(page, { ...jane, quote: "CEO Jane Doe of Acme" }).ok).toBe(true);
   });
 
+  test("a former role on the line above a quote spread over two lines fails", () => {
+    const page = "Our story\nFormer CEO Jane Doe\nof Acme";
+    expect(checkEvidence(page, { ...jane, quote: "CEO Jane Doe of Acme" })).toEqual({
+      ok: false,
+      reason: "name_role_apart",
+    });
+  });
+
+  test("a name line followed by a role line still passes", () => {
+    const page = "Our team\nJane Doe\nCEO of Acme";
+    expect(checkEvidence(page, { ...jane, quote: "Jane Doe CEO of Acme" }).ok).toBe(true);
+  });
+
   test("a neighbour holding the role is not this person", () => {
     const page = "Jane Doe and Bob Smith, CTO of Acme, spoke at the event.";
     expect(

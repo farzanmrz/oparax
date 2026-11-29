@@ -170,19 +170,31 @@ export function checkEvidence(pageText: string, claim: Claim): Checked {
   }
   // The passage is the one block of the page's text that holds the quote; the words before the
   // quote in its sentence are read with it.
-  const passage = pageText
-    .split(/\n+/)
-    .map(squash)
-    .find((block) => block.toLowerCase().includes(quote.toLowerCase()));
+  const blocks = pageText.split(/\n+/).map(squash);
+  const passage = blocks.find((block) => block.toLowerCase().includes(quote.toLowerCase()));
   const at = passage ? passage.toLowerCase().indexOf(quote.toLowerCase()) : -1;
-  const lead = passage
-    ? words(
-        passage
-          .slice(0, at)
-          .split(/[.!?]\s/)
-          .at(-1) ?? "",
-      )
-    : [];
+  const sentenceBefore = (block: string, end: number) =>
+    words(
+      block
+        .slice(0, end)
+        .split(/[.!?]\s/)
+        .at(-1) ?? "",
+    );
+  let lead = passage ? sentenceBefore(passage, at) : [];
+  if (!passage) {
+    // A quote spread over several blocks: the words before it are read from the block where it
+    // starts, so "Former" on the line above a role still makes it a former one.
+    const kept = blocks.filter(Boolean);
+    const from = kept.join(" ").toLowerCase().indexOf(quote.toLowerCase());
+    let offset = 0;
+    for (const block of kept) {
+      if (from < offset + block.length) {
+        lead = sentenceBefore(block, Math.max(0, from - offset));
+        break;
+      }
+      offset += block.length + 1;
+    }
+  }
   if (!attribution(quote, name, role, company, lead)) {
     return { ok: false, reason: "name_role_apart" };
   }
