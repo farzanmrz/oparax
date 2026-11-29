@@ -1,0 +1,383 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { type FakeDb, fakeDb, type Row } from "../fakes/db";
+
+let db: FakeDb;
+const sendMessage = vi.fn();
+const replyToMessage = vi.fn();
+const listMessages = vi.fn();
+const updateDisplayName = vi.fn();
+const track = vi.fn();
+
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
+vi.mock("@/lib/analytics/events", () => ({ track: (...a: unknown[]) => track(...a) }));
+vi.mock("@/lib/mail/agentmail", () => ({
+  sendMessage: (...a: unknown[]) => sendMessage(...a),
+  replyToMessage: (...a: unknown[]) => replyToMessage(...a),
+  listMessages: (...a: unknown[]) => listMessages(...a),
+  updateDisplayName: (...a: unknown[]) => updateDisplayName(...a),
+}));
+
+const { sendEmail, settleUnconfirmed } = await import("@/lib/mail/send");
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const BOT = "33333333-3333-4333-8333-333333333333";
+const PERSON = "44444444-4444-4444-8444-444444444444";
+const EMAIL = "55555555-5555-4555-8555-555555555555";
+const FIRST = "66666666-6666-4666-8666-666666666666";
+const NOW = new Date("2026-11-29T12:00:00Z");
+const BODY = "Hi Jane,\n\nWe help teams like Acme ship faster.\n\nBest,\nSam";
+
+const sent = (id = "msg-1") => ({ ok: true, value: { message_id: id, thread_id: "thr-1" } });
+const refused = (kind: string, status: number, code: string | null = null) => ({
+  ok: false,
+  kind,
+  status,
+  code,
+});
+
+function bot(patch: Row = {}): Row {
+  return {
+    id: BOT,
+    user_id: USER,
+    name: "Scout",
+    inbox_id: "inbox-1",
+    inbox_state: "ready",
+    sender_name: "Sam",
+    inbox_display_name: "Sam",
+    trust: "ask",
+    deleting_at: null,
+    ...patch,
+  };
+}
+
+function email(patch: Row = {}): Row {
+  return {
+    id: EMAIL,
+    bot_id: BOT,
+    user_id: USER,
+    person_id: PERSON,
+    kind: "first",
+    origin: "turn",
+    to_address: "jane@acme.com",
+    subject: "Faster shipping at Acme",
+    body: BODY,
+    version: 2,
+    status: "draft",
+    held: null,
+    attempt: null,
+    claimed_at: null,
+    in_reply_to: null,
+    thread_id: null,
+    provider_message_id: null,
+    created_at: "2026-11-28T09:00:00Z",
+    ...patch,
+  };
+}
+
+function setup(rows: { email?: Row; bot?: Row; person?: Row; extra?: Record<string, Row[]> } = {}) {
+  db = fakeDb({
+    tables: {
+      bots: [rows.bot ?? bot()],
+      emails: [rows.email ?? email()],
+      people: [
+        rows.person ?? {
+          id: PERSON,
+          bot_id: BOT,
+          status: "saved",
+          email: "Jane@Acme.com",
+          email_state: "found",
+        },
+      ],
+      ...rows.extra,
+    },
+  });
+  // sb_claim_email's effect on a draft at the right version (shared.md section 1).
+  db.on("sb_claim_email", (args) => {
+    const row = db.find("emails", args.p_email);
+    if (!row) return "gone";
+    if (row.version !== args.p_version || !["draft", "failed"].includes(String(row.status))) {
+      return "stale";
+    }
+    Object.assign(row, {
+      status: "sending",
+      attempt: args.p_attempt,
+      claimed_at: NOW.toISOString(),
+    });
+    return "claimed";
+  });
+  db.on("sb_finish_send", (args) => {
+    const row = db.find("emails", args.p_email);
+    if (
+      row &&
+      row.attempt === args.p_attempt &&
+      ["sending", "unconfirmed"].includes(String(row.status))
+    ) {
+      Object.assign(row, {
+        status: "sent",
+        provider_message_id: args.p_message_id,
+        thread_id: args.p_thread_id,
+      });
+    }
+    return null;
+  });
+}
+
+const input = { emailId: EMAIL, botId: BOT, userId: USER, version: 2, by: "owner" as const };
+const stored = () => db.find("emails", EMAIL) ?? {};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  for (const fn of [sendMessage, replyToMessage, listMessages, updateDisplayName, track]) {
+    fn.mockReset();
+  }
+  updateDisplayName.mockResolvedValue({ ok: true, value: {} });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("claims that send nothing", () => {
+  test("a stale version answers stale and nothing reaches AgentMail", async () => {
+    setup();
+    expect(await sendEmail({ ...input, version: 1 })).toEqual({ ok: false, error: "stale" });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored().status).toBe("draft");
+  });
+
+  test("an email that is gone answers not_found", async () => {
+    setup();
+    db.on("sb_claim_email", () => "gone");
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "not_found" });
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("the daily first-email limit answers emailsCapReached", async () => {
+    setup();
+    db.on("sb_claim_email", () => "cap");
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "emailsCapReached" });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(track).toHaveBeenCalledWith("cap_reached", { limit: "emails" }, USER);
+  });
+
+  test("an email of another bot or user is not found", async () => {
+    setup();
+    expect(await sendEmail({ ...input, userId: "99999999-9999-4999-8999-999999999999" })).toEqual({
+      ok: false,
+      error: "not_found",
+    });
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("checks after the claim", () => {
+  test("a suppressed address is not written to", async () => {
+    setup({ extra: { suppressed_addresses: [{ user_id: USER, address: "jane@acme.com" }] } });
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "notSent" });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored().status).toBe("failed");
+  });
+
+  test("a person who is no longer saved is not written to", async () => {
+    setup({
+      person: {
+        id: PERSON,
+        bot_id: BOT,
+        status: "skipped",
+        email: "jane@acme.com",
+        email_state: "found",
+      },
+    });
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "notSent" });
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("a changed address on the person is not written to", async () => {
+    setup({
+      person: {
+        id: PERSON,
+        bot_id: BOT,
+        status: "saved",
+        email: "j.doe@acme.com",
+        email_state: "found",
+      },
+    });
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "notSent" });
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  const followUp = (status: string, replies: Row[] = []) =>
+    setup({
+      email: email({ kind: "follow_up", origin: "timer", in_reply_to: "first-msg" }),
+      extra: {
+        follow_ups: [{ id: "fu", email_id: FIRST, follow_up_email_id: EMAIL, status }],
+        inbound_messages: replies,
+      },
+    });
+
+  test("a cancelled follow-up is discarded, not sent", async () => {
+    followUp("cancelled");
+    db.rows("emails").push(email({ id: FIRST, status: "sent", sent_at: "2026-11-26T12:00:00Z" }));
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "stale" });
+    expect(replyToMessage).not.toHaveBeenCalled();
+    expect(stored().status).toBe("discarded");
+  });
+
+  test("a follow-up is not sent after the person replied to the first email", async () => {
+    followUp("drafted", [
+      {
+        id: "in-1",
+        bot_id: BOT,
+        person_id: PERSON,
+        kind: "reply",
+        received_at: "2026-11-27T08:00:00Z",
+      },
+    ]);
+    db.rows("emails").push(email({ id: FIRST, status: "sent", sent_at: "2026-11-26T12:00:00Z" }));
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "stale" });
+    expect(replyToMessage).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored().status).toBe("discarded");
+  });
+});
+
+describe("a claimed email", () => {
+  test("goes out with the stored subject and body exactly, and only the attempt header added", async () => {
+    setup();
+    sendMessage.mockResolvedValue(sent());
+    expect(await sendEmail(input)).toEqual({ ok: true });
+
+    const attempt = db.rpc.mock.calls.find(([name]) => name === "sb_claim_email")?.[1]?.p_attempt;
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    const [inbox, message, key] = sendMessage.mock.calls[0];
+    expect(inbox).toBe("inbox-1");
+    expect(message.to).toBe("jane@acme.com");
+    expect(message.subject).toBe("Faster shipping at Acme");
+    expect(message.text).toBe(BODY);
+    expect(message.text.toLowerCase()).not.toContain("unsubscribe");
+    expect(message.headers).toEqual({ "X-Oparax-Attempt": attempt });
+    expect(key).toBe(attempt);
+    expect(stored().status).toBe("sent");
+    expect(stored().provider_message_id).toBe("msg-1");
+    expect(track).toHaveBeenCalledWith("email_sent", { kind: "first", by: "owner" }, USER);
+  });
+
+  test("a reply goes through the reply call to the message it answers", async () => {
+    setup({ email: email({ kind: "reply", in_reply_to: "their-msg" }) });
+    replyToMessage.mockResolvedValue(sent());
+    expect(await sendEmail(input)).toEqual({ ok: true });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(replyToMessage).toHaveBeenCalledWith(
+      "inbox-1",
+      "their-msg",
+      expect.objectContaining({ to: "jane@acme.com", text: BODY }),
+      expect.any(String),
+    );
+  });
+
+  test("a changed sender name reaches AgentMail before the email", async () => {
+    setup({ bot: bot({ sender_name: "Samantha" }) });
+    sendMessage.mockResolvedValue(sent());
+    await sendEmail(input);
+    expect(updateDisplayName).toHaveBeenCalledWith("inbox-1", "Samantha");
+    expect(db.find("bots", BOT)?.inbox_display_name).toBe("Samantha");
+  });
+
+  test("AgentMail's daily limit holds the draft for tomorrow", async () => {
+    setup();
+    sendMessage.mockResolvedValue(refused("rate_limited", 429));
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "mailCapReached" });
+    expect(stored()).toMatchObject({ status: "draft", held: "mail_cap" });
+  });
+
+  test("a definite rejection fails the email", async () => {
+    setup();
+    sendMessage.mockResolvedValue(refused("definite", 422, "validation_error"));
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "notSent" });
+    expect(stored().status).toBe("failed");
+  });
+
+  test.each([
+    ["a timeout", refused("unclear", 0)],
+    ["a server error", refused("unclear", 500)],
+  ])("%s leaves it unconfirmed", async (_name, answer) => {
+    setup();
+    sendMessage.mockResolvedValue(answer);
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "unconfirmed" });
+    expect(stored().status).toBe("unconfirmed");
+  });
+});
+
+describe("settling an unconfirmed email", () => {
+  const ATTEMPT = "77777777-7777-4777-8777-777777777777";
+  const unconfirmed = (claimedAt: string) =>
+    email({ status: "unconfirmed", attempt: ATTEMPT, claimed_at: claimedAt });
+
+  test("inside the provider's window the same call is repeated with the same key", async () => {
+    const row = unconfirmed("2026-11-29T11:00:00Z");
+    setup({ email: row });
+    sendMessage.mockResolvedValue(sent("msg-9"));
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(sendMessage).toHaveBeenCalledWith(
+      "inbox-1",
+      {
+        to: "jane@acme.com",
+        subject: "Faster shipping at Acme",
+        text: BODY,
+        headers: { "X-Oparax-Attempt": ATTEMPT },
+      },
+      ATTEMPT,
+    );
+    expect(stored()).toMatchObject({ status: "sent", provider_message_id: "msg-9" });
+  });
+
+  const sentItem = (attempt: string, id: string) => ({
+    message_id: id,
+    thread_id: "thr",
+    headers: { "x-oparax-attempt": attempt },
+  });
+
+  test("outside the window a match in the sent mail finishes it without sending", async () => {
+    const row = unconfirmed("2026-11-27T11:00:00Z");
+    setup({ email: row });
+    listMessages
+      .mockResolvedValueOnce({
+        ok: true,
+        value: { messages: [sentItem("other", "m-a")], next_page_token: "p2" },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        value: { messages: [sentItem(ATTEMPT, "m-b")], next_page_token: null },
+      });
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ status: "sent", provider_message_id: "m-b" });
+  });
+
+  test("an incomplete listing changes nothing", async () => {
+    const row = unconfirmed("2026-11-27T11:00:00Z");
+    setup({ email: row });
+    listMessages
+      .mockResolvedValueOnce({
+        ok: true,
+        value: { messages: [sentItem("other", "m-a")], next_page_token: "p2" },
+      })
+      .mockResolvedValueOnce(refused("unclear", 500));
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored().status).toBe("unconfirmed");
+  });
+
+  test("only a complete listing with no match fails it", async () => {
+    const row = unconfirmed("2026-11-27T11:00:00Z");
+    setup({ email: row });
+    listMessages.mockResolvedValueOnce({
+      ok: true,
+      value: { messages: [sentItem("other", "m-a")], next_page_token: null },
+    });
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored().status).toBe("failed");
+  });
+});

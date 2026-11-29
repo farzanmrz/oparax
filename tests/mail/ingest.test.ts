@@ -1,0 +1,181 @@
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { type FakeDb, fakeDb, type Row } from "../fakes/db";
+
+let db: FakeDb;
+const getMessage = vi.fn();
+const listMessages = vi.fn();
+const track = vi.fn();
+
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
+vi.mock("@/lib/analytics/events", () => ({ track: (...a: unknown[]) => track(...a) }));
+vi.mock("@/lib/mail/agentmail", () => ({
+  getMessage: (...a: unknown[]) => getMessage(...a),
+  listMessages: (...a: unknown[]) => listMessages(...a),
+}));
+
+const { ingestBounce, ingestMessage } = await import("@/lib/mail/ingest");
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const BOT = "33333333-3333-4333-8333-333333333333";
+const JANE = "44444444-4444-4444-8444-444444444444";
+
+function message(patch: Row = {}) {
+  return {
+    inbox_id: "inbox-1",
+    message_id: "in-1",
+    thread_id: "thr-new",
+    labels: ["received"],
+    timestamp: "2026-11-29T10:00:00Z",
+    from: "Jane Doe <jane@acme.com>",
+    subject: "Re: Faster shipping",
+    text: "Sounds good, let's talk.",
+    in_reply_to: null,
+    references: null,
+    headers: {},
+    ...patch,
+  } as never;
+}
+
+/** What the code handed to sb_ingest_message, which stores the row and its effects in SQL. */
+const stored = () => db.rows("inbound_messages");
+
+beforeEach(() => {
+  track.mockReset();
+  getMessage.mockReset();
+  db = fakeDb({
+    tables: {
+      bots: [{ id: BOT, user_id: USER, inbox_id: "inbox-1", email_address: "scout@agentmail.to" }],
+      people: [
+        { id: JANE, bot_id: BOT, email: "jane@acme.com" },
+        { id: "p-2", bot_id: BOT, email: null },
+      ],
+      emails: [
+        {
+          id: "e-1",
+          bot_id: BOT,
+          person_id: JANE,
+          thread_id: "thr-1",
+          provider_message_id: "<sent-1@agentmail.to>",
+          to_address: "jane@acme.com",
+        },
+      ],
+    },
+  });
+  db.on("sb_ingest_message", (args) => {
+    if (stored().some((row) => row.id === args.p_id)) return "duplicate";
+    stored().push({
+      id: args.p_id,
+      kind: args.p_kind,
+      person_id: args.p_person,
+      from: args.p_from,
+    });
+    return "inserted";
+  });
+});
+
+describe("received mail", () => {
+  test("a message in our thread from a colleague is still that person's reply", async () => {
+    await ingestMessage(message({ thread_id: "thr-1", from: "Bob <bob@acme.com>" }));
+    expect(stored()).toEqual([
+      expect.objectContaining({ kind: "reply", person_id: JANE, from: "bob@acme.com" }),
+    ]);
+    expect(track).toHaveBeenCalledWith("reply_received", {}, USER);
+  });
+
+  test("a message answering our sent message id is that person's reply", async () => {
+    await ingestMessage(message({ in_reply_to: "<sent-1@agentmail.to>", from: "x@other.com" }));
+    expect(stored()[0]).toMatchObject({ kind: "reply", person_id: JANE });
+  });
+
+  test("a message from a person's address outside our threads is their reply", async () => {
+    await ingestMessage(message({ from: "JANE@acme.com" }));
+    expect(stored()[0]).toMatchObject({ kind: "reply", person_id: JANE });
+  });
+
+  test("a stranger's message is other", async () => {
+    await ingestMessage(message({ from: "someone@else.com" }));
+    expect(stored()[0]).toMatchObject({ kind: "other", person_id: null });
+    expect(track).not.toHaveBeenCalled();
+  });
+
+  test.each(["spam", "unauthenticated"])(
+    "mail labelled %s is other and names nobody",
+    async (label) => {
+      await ingestMessage(message({ thread_id: "thr-1", labels: ["received", label] }));
+      expect(stored()[0]).toMatchObject({ kind: "other", person_id: null });
+    },
+  );
+
+  test("a mailer-daemon message naming one of the bot's people is a bounce", async () => {
+    await ingestMessage(
+      message({
+        from: "MAILER-DAEMON@mx.acme.com",
+        text: "Delivery to jane@acme.com failed permanently.",
+      }),
+    );
+    expect(stored()[0]).toMatchObject({ kind: "bounce", person_id: JANE });
+  });
+
+  test("a mailer-daemon message naming a stranger is other", async () => {
+    await ingestMessage(
+      message({ from: "mailer-daemon@mx.x.com", text: "Delivery to nobody@x.com failed." }),
+    );
+    expect(stored()[0]).toMatchObject({ kind: "other", person_id: null });
+  });
+
+  test("the bot's own mail and sent mail are not stored", async () => {
+    await ingestMessage(message({ from: "Scout <scout@agentmail.to>" }));
+    await ingestMessage(message({ labels: ["sent"], thread_id: "thr-1" }));
+    expect(stored()).toEqual([]);
+  });
+
+  test("mail to another inbox is not stored", async () => {
+    await ingestMessage(message({ inbox_id: "inbox-other", thread_id: "thr-1" }));
+    expect(stored()).toEqual([]);
+  });
+
+  test("a body that arrived without text is read in full first", async () => {
+    getMessage.mockResolvedValue({
+      ok: true,
+      value: message({ text: "full text", from: "jane@acme.com" }),
+    });
+    await ingestMessage(message({ text: null, extracted_text: null, from: "jane@acme.com" }));
+    expect(getMessage).toHaveBeenCalledWith("inbox-1", "in-1");
+    expect(db.rpc).toHaveBeenCalledWith(
+      "sb_ingest_message",
+      expect.objectContaining({ p_text: "full text" }),
+    );
+  });
+
+  test("a repeated message is not counted as a second reply", async () => {
+    await ingestMessage(message({ thread_id: "thr-1" }));
+    await ingestMessage(message({ thread_id: "thr-1" }));
+    expect(track).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("bounce event", () => {
+  test("a bounce of one of our messages names that person", async () => {
+    await ingestBounce({
+      inbox_id: "inbox-1",
+      message_id: "<sent-1@agentmail.to>",
+      thread_id: "thr-1",
+      timestamp: "2026-11-29T10:00:00Z",
+      recipients: [{ address: "Jane@Acme.com" }],
+    });
+    expect(stored()).toEqual([
+      expect.objectContaining({ kind: "bounce", person_id: JANE, from: "jane@acme.com" }),
+    ]);
+  });
+
+  test("a bounce of a message that is not ours stores nothing", async () => {
+    await ingestBounce({
+      inbox_id: "inbox-1",
+      message_id: "<unknown@x>",
+      thread_id: null,
+      timestamp: "2026-11-29T10:00:00Z",
+      recipients: [],
+    });
+    expect(stored()).toEqual([]);
+  });
+});
