@@ -137,11 +137,13 @@ export async function ingestMessage(message: Message): Promise<void> {
   const sender = addressOf(message.from);
   if (sender === bot.email_address) return;
 
-  // A large body arrives without text in the webhook; the full message is read instead.
+  // A large body arrives without text in the webhook; the full message is read instead. A read that
+  // fails stores nothing: the webhook answers 500 and is delivered again, and a sync retries.
   let full = message;
   if (full.text == null && full.extracted_text == null) {
     const fetched = await getMessage(message.inbox_id, message.message_id);
-    if (fetched.ok) full = fetched.value;
+    if (!fetched.ok) throw new Error("ingest: the full message could not be read");
+    full = fetched.value;
   }
   const text = full.extracted_text ?? full.text ?? "";
   const untrusted = full.labels.some((label) => UNTRUSTED_LABELS.has(label));

@@ -147,6 +147,26 @@ describe("received mail", () => {
     );
   });
 
+  test("a body without text whose full read fails is not stored, and the call fails", async () => {
+    getMessage.mockResolvedValue({ ok: false, kind: "unclear", status: 500, code: null });
+    await expect(
+      ingestMessage(message({ text: null, extracted_text: null, from: "jane@acme.com" })),
+    ).rejects.toThrow();
+    expect(stored()).toEqual([]);
+  });
+
+  test("a full read that succeeds with still no text is stored empty", async () => {
+    getMessage.mockResolvedValue({
+      ok: true,
+      value: message({ text: null, extracted_text: null, from: "jane@acme.com" }),
+    });
+    await ingestMessage(message({ text: null, extracted_text: null, from: "jane@acme.com" }));
+    expect(db.rpc).toHaveBeenCalledWith(
+      "sb_ingest_message",
+      expect.objectContaining({ p_text: "" }),
+    );
+  });
+
   test("a repeated message is not counted as a second reply", async () => {
     await ingestMessage(message({ thread_id: "thr-1" }));
     await ingestMessage(message({ thread_id: "thr-1" }));
