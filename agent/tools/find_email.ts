@@ -49,6 +49,15 @@ async function setLookup(personId: string, fields: Partial<Tables<"people">>): P
 /** One RocketReach answer, stored on the person, and the sentence the bot reads about it. */
 async function settle(userId: string, person: Person, answer: Lookup): Promise<string> {
   if (!answer.ok) {
+    // A lookup already submitted stays pending with its id whatever the status read answers, so
+    // the next call reads it again instead of submitting, and paying, a second time.
+    if (person.lookup_state === "pending" && person.lookup_ref) {
+      if (answer.status === 401) {
+        await markInvalid(userId);
+        return "RocketReach rejected the key while reading this lookup. Tell the owner to reconnect RocketReach on the Connect apps page; the lookup is read again after that.";
+      }
+      return "RocketReach did not answer for this lookup just now. Call find_email for this person again later to read the result.";
+    }
     if (answer.status === 401) {
       await markInvalid(userId);
       await setLookup(person.id, { lookup_state: "failed" });
@@ -58,10 +67,7 @@ async function settle(userId: string, person: Person, answer: Lookup): Promise<s
       await setLookup(person.id, { lookup_state: "failed" });
       return `Nothing was found: RocketReach declined the lookup (status ${answer.status}). Tell the owner, and move on.`;
     }
-    // A lookup already submitted is read again by its id, so it is never charged twice.
-    if (person.lookup_state !== "pending" || !person.lookup_ref) {
-      await setLookup(person.id, { lookup_state: "unknown" });
-    }
+    await setLookup(person.id, { lookup_state: "unknown" });
     return "Nothing was found: RocketReach did not confirm the lookup. Tell the owner you could not confirm it, and that they can check their RocketReach account.";
   }
   const { profile } = answer;

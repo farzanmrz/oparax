@@ -157,6 +157,30 @@ describe("the RocketReach lookup", () => {
     expect(db.rows("accounts")[0].rocketreach_state).toBe("invalid");
   });
 
+  test.each([429, 403, 404])(
+    "a %s on the status read keeps the lookup pending and never submits again",
+    async (status) => {
+      setup({ lookup_state: "pending", lookup_ref: "42" });
+      rocketreach.mockResolvedValueOnce(new Response("{}", { status }));
+      await (await tool()).execute({ personId: PERSON }, ctx);
+      expect(db.find("people", PERSON)).toMatchObject({
+        lookup_state: "pending",
+        lookup_ref: "42",
+      });
+      rocketreach.mockClear();
+      await (await tool()).execute({ personId: PERSON }, ctx);
+      expect(calls()).toEqual(["/api/v2/person/checkStatus"]);
+    },
+  );
+
+  test("a rejected key on the status read marks RocketReach invalid and keeps the lookup", async () => {
+    setup({ lookup_state: "pending", lookup_ref: "42" });
+    rocketreach.mockResolvedValueOnce(new Response("{}", { status: 401 }));
+    await (await tool()).execute({ personId: PERSON }, ctx);
+    expect(db.rows("accounts")[0].rocketreach_state).toBe("invalid");
+    expect(db.find("people", PERSON)).toMatchObject({ lookup_state: "pending", lookup_ref: "42" });
+  });
+
   test("a person who already has an address is not looked up", async () => {
     setup({ email: "jane@acme.com" });
     await (await tool()).execute({ personId: PERSON }, ctx);
