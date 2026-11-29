@@ -46,7 +46,10 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
   const botId = state.bot.id;
   const [phase, setPhase] = useState<Phase>("opening");
   const [view, setView] = useState<ViewGrant | null>(null);
+  // The epoch the next press sends, kept apart from the one issued with the view on screen: only
+  // the latter may release control automatically, so an old tab never frees a newer tab's control.
   const [epoch, setEpoch] = useState<number | null>(null);
+  const [viewEpoch, setViewEpoch] = useState<number | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const typed = useRef(false);
@@ -54,7 +57,7 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
     kind: null,
     epoch: null,
   });
-  held.current = { kind: view?.kind ?? null, epoch };
+  held.current = { kind: view?.kind ?? null, epoch: viewEpoch };
   const sayRef = useRef<(text: string) => Promise<boolean>>(async () => false);
   const holdMessages = state.bot.openInteractions.length > 0;
   const cards = useMemo(
@@ -69,19 +72,33 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
     const next = grantOf(result);
     if (next) {
       setEpoch(next.epoch);
+      setViewEpoch(next.epoch);
       setView({ endpoint: next.endpoint, grant: next.grant, kind });
       setPhase("live");
       return;
     }
+    setView(null);
+    setViewEpoch(null);
     if (result.ok && typeof result.epoch === "number") {
       setEpoch(result.epoch);
-      setView(null);
       setPhase("asleep");
       return;
     }
-    setView(null);
     setPhase(!result.ok && result.error === "capReached" ? "capReached" : "failed");
   }, []);
+
+  // Another tab moved control since this one's epoch. Only the latest epoch is read, through the
+  // read-only state route, so an old tab never starts or extends the computer; the warning stays
+  // until the owner presses again.
+  const stale = useCallback(async () => {
+    const response = await fetch(`/api/bots/${botId}/state`, { cache: "no-store" }).catch(
+      () => null,
+    );
+    const latest = response?.ok ? ((await response.json()) as BotState) : null;
+    if (latest) setEpoch(latest.computer?.epoch ?? 0);
+    setNote(codes.stale);
+    void refresh();
+  }, [botId, refresh]);
 
   const open = useCallback(async () => {
     setPhase("opening");
@@ -100,16 +117,13 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
     const result = await postJson(`/api/bots/${botId}/computer/control`, { take, epoch });
     setPending(false);
     if (!result.ok && result.error === "stale") {
-      // Another tab moved control since this one opened. Only the latest epoch is read, through
-      // the read-only state route, so an old tab never starts or extends the computer; the line
-      // stays until the owner presses again.
-      const response = await fetch(`/api/bots/${botId}/state`, { cache: "no-store" }).catch(
-        () => null,
-      );
-      const latest = response?.ok ? ((await response.json()) as BotState) : null;
-      if (latest) setEpoch(latest.computer?.epoch ?? 0);
-      setNote(codes.stale);
-      void refresh();
+      // A control view from the old epoch no longer holds anything: it is dropped.
+      if (held.current.kind === "control") {
+        setView(null);
+        setViewEpoch(null);
+        setPhase("asleep");
+      }
+      await stale();
       return;
     }
     show(result, take ? "control" : "observe");
@@ -139,7 +153,13 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
       return;
     }
     const response = await release(false);
+    setViewEpoch(null);
     const result = (await response?.json().catch(() => null)) as Posted | null;
+    if (result && !result.ok && result.error === "stale") {
+      setPhase("asleep");
+      await stale();
+      return;
+    }
     setNote(copy.dropped);
     if (result) show(result, "observe");
     else setPhase("asleep");
