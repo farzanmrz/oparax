@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { allowAlways, readBody, routeEmail, versionSchema } from "@/lib/mail/actions";
+import { allowAlways, readBody, routeEmail, trustAlways, versionSchema } from "@/lib/mail/actions";
 import { syncBotInbox } from "@/lib/mail/ingest";
 import { sendEmail } from "@/lib/mail/send";
 
@@ -25,6 +25,7 @@ export async function POST(request: Request, context: Params) {
     userId: owned.user.id,
     version: body.version,
     by: "owner",
+    onClaimed: () => trustAlways(owned),
   });
   return NextResponse.json(result, { status: result.ok ? 200 : 409 });
 }

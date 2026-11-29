@@ -17,7 +17,7 @@ vi.mock("@/lib/mail/agentmail", () => ({
   findInboxByClientId: (...a: unknown[]) => findInboxByClientId(...a),
 }));
 
-const { allowAlways, discardEmail, editEmail } = await import("@/lib/mail/actions");
+const { allowAlways, discardEmail, editEmail, trustAlways } = await import("@/lib/mail/actions");
 const { deleteBot, finishDeletion } = await import("@/lib/mail/delete-bot");
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -147,9 +147,12 @@ describe("discard", () => {
 });
 
 describe("always allow", () => {
-  test("on the current draft the bot sends on its own from now on", async () => {
+  // The plan changed this: the check no longer turns trust on; the send does once its claim held.
+  test("on the current draft it is allowed, and trust waits for the send's claim", async () => {
     setup();
     expect(await allowAlways(owned(), 3)).toBe(true);
+    expect(db.find("bots", BOT)?.trust).toBe("ask");
+    await trustAlways(owned());
     expect(db.find("bots", BOT)?.trust).toBe("auto");
     expect(track).toHaveBeenCalledWith("trust_changed", { trust: "auto" }, USER);
   });

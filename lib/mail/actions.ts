@@ -93,9 +93,9 @@ export async function discardEmail(owned: OwnedEmail, version: number): Promise<
 }
 
 /**
- * Always allow: only for this bot's current draft at that version, then the bot sends on its
- * own from now on. The send that follows claims the same version, so a draft edited in between
- * answers stale.
+ * Always allow, first half: only for this bot's current draft at that version. The send that
+ * follows claims the same version and only then turns trust on (`trustAlways`), so a draft
+ * edited in between answers stale and changes nothing.
  */
 export async function allowAlways(owned: OwnedEmail, version: number): Promise<boolean> {
   const admin = createAdminClient();
@@ -108,7 +108,12 @@ export async function allowAlways(owned: OwnedEmail, version: number): Promise<b
     .eq("version", version)
     .maybeSingle();
   if (error) throw new Error(`mail: draft read failed: ${error.message}`);
-  if (!data) return false;
+  return !!data;
+}
+
+/** Always allow, second half, run by the send once its claim held: the bot sends on its own. */
+export async function trustAlways(owned: OwnedEmail): Promise<void> {
+  const admin = createAdminClient();
   if (owned.bot.trust !== "auto") {
     const { error: trustError } = await admin
       .from("bots")
@@ -119,5 +124,4 @@ export async function allowAlways(owned: OwnedEmail, version: number): Promise<b
     if (trustError) throw new Error(`mail: trust write failed: ${trustError.message}`);
     track("trust_changed", { trust: "auto" }, owned.user.id);
   }
-  return true;
 }

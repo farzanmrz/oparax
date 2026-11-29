@@ -102,6 +102,8 @@ function setup(rows: { email?: Row; bot?: Row; person?: Row; extra?: Record<stri
       status: "sending",
       attempt: args.p_attempt,
       claimed_at: NOW.toISOString(),
+      held: null,
+      error: null,
     });
     return "claimed";
   });
@@ -160,6 +162,26 @@ describe("claims that send nothing", () => {
     expect(await sendEmail(input)).toEqual({ ok: false, error: "emailsCapReached" });
     expect(sendMessage).not.toHaveBeenCalled();
     expect(track).toHaveBeenCalledWith("cap_reached", { limit: "emails" }, USER);
+  });
+
+  test("a draft edited before the claim answers stale and runs nothing tied to the claim", async () => {
+    setup();
+    const onClaimed = vi.fn(async () => {});
+    expect(await sendEmail({ ...input, version: 1, onClaimed })).toEqual({
+      ok: false,
+      error: "stale",
+    });
+    expect(onClaimed).not.toHaveBeenCalled();
+  });
+
+  test("the step tied to the claim runs once it holds, and its failure still sends", async () => {
+    setup();
+    sendMessage.mockResolvedValue(sent());
+    const onClaimed = vi.fn(async () => {
+      throw new Error("trust write down");
+    });
+    expect(await sendEmail({ ...input, onClaimed })).toEqual({ ok: true });
+    expect(onClaimed).toHaveBeenCalledTimes(1);
   });
 
   test("an email of another bot or user is not found", async () => {
@@ -530,6 +552,20 @@ describe("the bot sending on its own", () => {
     await settleBot(bot({ trust: "auto" }) as Parameters<typeof settleBot>[0]);
     expect(sendMessage).not.toHaveBeenCalled();
     expect(stored()).toMatchObject({ status: "draft", held: "mail_cap", attempt: null });
+  });
+
+  test("trust switched to ask during the sender rename: nothing is sent, the draft keeps its hold", async () => {
+    setup({
+      bot: bot({ trust: "auto", sender_name: "Sam Lee" }),
+      email: email({ held: "mail_cap" }),
+    });
+    updateDisplayName.mockImplementation(async () => {
+      Object.assign(db.find("bots", BOT) ?? {}, { trust: "ask" });
+      return { ok: true, value: {} };
+    });
+    expect(await sendEmail({ ...input, by: "bot" })).toEqual({ ok: false, error: "ownerSends" });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ status: "draft", held: "mail_cap" });
   });
 
   test("on auto the bot's own send goes out", async () => {

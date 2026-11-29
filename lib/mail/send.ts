@@ -17,6 +17,7 @@ import {
   sendMessage,
   updateDisplayName,
 } from "@/lib/mail/agentmail";
+import { reportServerLog } from "@/lib/observability/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
 
@@ -254,7 +255,9 @@ function kindOf(email: Email): "first" | "follow_up" | "reply" {
 
 /**
  * S13: the only code path that sends. The email goes out exactly as it was approved at `version`
- * (owner, November 29, 2026: "it is me sending the email").
+ * (owner, November 29, 2026: "it is me sending the email"). `onClaimed` runs once the claim holds
+ * this version (or met the daily cap), so a choice tied to this draft follows the draft as it is
+ * at the moment of sending; its failure is reported and never stops the send.
  */
 export async function sendEmail(input: {
   emailId: string;
@@ -262,6 +265,7 @@ export async function sendEmail(input: {
   userId: string;
   version: number;
   by: "owner" | "bot";
+  onClaimed?: () => Promise<void>;
 }): Promise<SendResult> {
   const { email, bot } = await readEmail(input.emailId, input.botId, input.userId);
   if (!email || !bot) return { ok: false, error: "not_found" };
@@ -292,11 +296,27 @@ export async function sendEmail(input: {
   if (claimError) fail("claim", claimError);
   if (claim === "gone") return { ok: false, error: "not_found" };
   if (claim === "stale") return { ok: false, error: "stale" };
+  if (input.onClaimed) {
+    await input.onClaimed().catch((error) =>
+      reportServerLog(
+        "send: after-claim step failed",
+        { error, scope: "mail" },
+        {
+          distinctId: bot.user_id,
+        },
+      ),
+    );
+  }
   if (claim === "cap") {
     track("cap_reached", { limit: "emails" }, bot.user_id);
     return { ok: false, error: "emailsCapReached" };
   }
   const claimed: Email = { ...email, attempt, status: "sending" };
+  // The claim locked the bot row, so the trust read now is the trust at the moment of sending.
+  if (input.by === "bot" && !(await stillTrusted(bot.id))) {
+    await settle(claimed, { status: "draft", held: email.held }, ["sending"]);
+    return { ok: false, error: "ownerSends" };
+  }
 
   if (!(await recipientStillOk(claimed))) {
     await settle(claimed, { status: "failed", error: "notSent" }, ["sending"]);
@@ -307,6 +327,16 @@ export async function sendEmail(input: {
     return { ok: false, error: "stale" };
   }
   return record(claimed, await deliver(bot, claimed), input.by);
+}
+
+async function stillTrusted(botId: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from("bots")
+    .select("trust")
+    .eq("id", botId)
+    .maybeSingle();
+  if (error) fail("trust read", error);
+  return data?.trust === "auto";
 }
 
 /** A send that never answered within `SENDING_STALE_SECONDS` becomes unconfirmed. */
