@@ -8,6 +8,7 @@ import { COMMAND_SECONDS, FILL_SECONDS } from "@/lib/limits";
 // The text is a TypeScript template, so the script spells no "$" followed by "{" of its own.
 
 export const DRIVER_CJS = String.raw`'use strict';
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -28,14 +29,22 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let browserPromise = null;
 function browser() {
   if (!browserPromise) {
-    browserPromise = (async () => {
+    const current = (async () => {
       const { connect } = await import('puppeteer-core');
       const b = await connect({ browserURL: 'http://127.0.0.1:9222', defaultViewport: null });
-      b.on('disconnected', () => { browserPromise = null; });
+      b.on('disconnected', () => { if (browserPromise === current) browserPromise = null; });
       return b;
-    })().catch((error) => { browserPromise = null; throw error; });
+    })().catch((error) => { if (browserPromise === current) browserPromise = null; throw error; });
+    browserPromise = current;
   }
   return browserPromise;
+}
+// Cuts the connection so every browser call in flight fails at once; the next browser() connects
+// again. Not awaited: a stuck browser may never answer the disconnect either.
+function dropBrowser() {
+  const old = browserPromise;
+  browserPromise = null;
+  if (old) old.then((b) => b.disconnect()).catch(() => {});
 }
 
 async function activePage(b) {
@@ -52,18 +61,28 @@ const ownerHolds = () => fs.existsSync(controlPath);
 function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
 }
+// This holder's own entry in the lock, so it never removes a lock a later holder took (the proxy
+// can hold it twice in one process, so the entry carries an id).
+let heldLock = null;
+function lockOwner() {
+  try { return fs.readFileSync(path.join(lockPath, 'owner'), 'utf8'); } catch { return null; }
+}
 function tryLock() {
   try {
     fs.mkdirSync(lockPath, { mode: 0o700 });
   } catch {
+    const seen = lockOwner();
     let holder = null;
-    try { holder = JSON.parse(fs.readFileSync(path.join(lockPath, 'owner'), 'utf8')); } catch {}
+    try { holder = JSON.parse(seen); } catch {}
     if (holder ? alive(holder.pid) && Date.now() - holder.at < FILL_MS + 30000 : Date.now() - fs.statSync(lockPath).mtimeMs < 5000) return false;
-    // A holder that died or overstayed the longest command leaves its lock behind.
+    // A holder that died or overstayed the longest command leaves its lock behind; one that
+    // changed while this was checked is a new holder and keeps it.
+    if (lockOwner() !== seen) return false;
     fs.rmSync(lockPath, { recursive: true, force: true });
     try { fs.mkdirSync(lockPath, { mode: 0o700 }); } catch { return false; }
   }
-  fs.writeFileSync(path.join(lockPath, 'owner'), JSON.stringify({ pid: process.pid, at: Date.now() }));
+  heldLock = JSON.stringify({ pid: process.pid, at: Date.now(), id: crypto.randomUUID() });
+  fs.writeFileSync(path.join(lockPath, 'owner'), heldLock);
   return true;
 }
 async function takeLock(waitMs) {
@@ -74,7 +93,10 @@ async function takeLock(waitMs) {
     await sleep(200);
   }
 }
-function releaseLock() { fs.rmSync(lockPath, { recursive: true, force: true }); }
+function releaseLock() {
+  if (heldLock !== null && lockOwner() === heldLock) fs.rmSync(lockPath, { recursive: true, force: true });
+  heldLock = null;
+}
 
 function privateV4(address) {
   const p = address.split('.').map(Number);
@@ -546,7 +568,9 @@ async function fill(input, viewers) {
       new Promise((resolve) => { timer = setTimeout(() => { stop = true; resolve('failed'); }, FILL_MS); }),
     ]);
     // After a timeout the sign-in stops at its next check, before another key or Enter; the lock
-    // and the viewers wait for that, so nothing is typed while the live view is back.
+    // and the viewers wait for that, so nothing is typed while the live view is back. A browser
+    // call stuck in flight would hold that wait, so the connection is cut first.
+    if (stop) dropBrowser();
     await work;
     return result;
   } catch {
@@ -560,8 +584,8 @@ async function fill(input, viewers) {
   }
 }
 
-// The page hooks and the typing loop are exported too, so tests run them against stand-ins.
-module.exports = { shot, fill, hookPopups, unhookPopups, typeInto };
+// The page hooks, the typing loop and the lock are exported too, so tests run them against stand-ins.
+module.exports = { shot, fill, hookPopups, unhookPopups, typeInto, tryLock, releaseLock };
 
 if (require.main === module) {
   let command = null;

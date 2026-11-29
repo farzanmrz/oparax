@@ -18,6 +18,8 @@ export type Driver = {
     cancelled: () => boolean,
     onSite: (url: string) => boolean,
   ) => Promise<boolean>;
+  tryLock: () => boolean;
+  releaseLock: () => void;
 };
 
 const real = createRequire(import.meta.url);
