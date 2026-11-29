@@ -302,6 +302,29 @@ describe("a reply while the first email was unconfirmed", () => {
     expect(await sendEmail(input)).toEqual({ ok: false, error: "stale" });
     expect(replyToMessage).not.toHaveBeenCalled();
   });
+
+  test("a reply received at the exact moment of the claim also stops the follow-up", async () => {
+    setup({
+      email: email({ kind: "follow_up", origin: "timer", in_reply_to: "first-msg" }),
+      extra: {
+        follow_ups: [{ id: "fu", email_id: FIRST, follow_up_email_id: EMAIL, status: "drafted" }],
+        inbound_messages: [
+          {
+            id: "in-1",
+            bot_id: BOT,
+            person_id: PERSON,
+            kind: "reply",
+            received_at: "2026-11-26T10:00:00Z",
+          },
+        ],
+      },
+    });
+    db.rows("emails").push(
+      email({ id: FIRST, status: "sent", claimed_at: "2026-11-26T10:00:00Z" }),
+    );
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "stale" });
+    expect(replyToMessage).not.toHaveBeenCalled();
+  });
 });
 
 describe("a claimed email", () => {

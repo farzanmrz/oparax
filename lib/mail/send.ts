@@ -214,14 +214,15 @@ async function followUpStillDue(email: Email): Promise<boolean> {
     .eq("id", row.email_id)
     .single();
   if (firstError) fail("first email read", firstError);
-  // From the claim: a reply can arrive while the first email is still unconfirmed.
+  // From the claim, at or after it as the follow-up job counts (lib/followups/due.ts): a reply can
+  // arrive while the first email is still unconfirmed.
   const { count, error: replyError } = await admin
     .from("inbound_messages")
     .select("id", { count: "exact", head: true })
     .eq("person_id", email.person_id)
     .eq("bot_id", email.bot_id)
     .eq("kind", "reply")
-    .gt("received_at", first.claimed_at ?? first.sent_at ?? email.created_at);
+    .gte("received_at", first.claimed_at ?? first.sent_at ?? email.created_at);
   if (replyError) fail("reply read", replyError);
   return (count ?? 0) === 0;
 }
