@@ -124,17 +124,21 @@ export async function ensureSession(owner: {
   const existing = await findRow(owner);
   if (existing && (await sessionAlive(owner, existing.session_id))) return existing;
   if (existing) {
-    await admin
+    const { data: removed, error: deleteError } = await admin
       .from("agent_sessions")
       .delete()
       .eq("id", existing.id)
-      .eq("session_id", existing.session_id);
-    // The old session's open requests (an approval, a question) died with it; left on the bot
-    // they would hold the new chat's message box for a popup that no longer exists.
-    if (owner.mode === "bot" && owner.botId) {
+      .eq("session_id", existing.session_id)
+      .select("id");
+    if (deleteError) throw new Error(`session: dead session delete failed: ${deleteError.message}`);
+    // The old session's open requests (an approval, a question) and its working line died with
+    // it; left on the bot they would hold the new chat's message box for a popup that no longer
+    // exists, or show the bot working forever. Only the call that removed the old session clears
+    // them, so a second replacer never wipes what the new session has asked since.
+    if (removed.length > 0 && owner.mode === "bot" && owner.botId) {
       const { error } = await admin
         .from("bots")
-        .update({ open_interactions: [] })
+        .update({ open_interactions: [], state: "idle", state_line: "" })
         .eq("id", owner.botId)
         .eq("user_id", owner.userId);
       if (error) throw new Error(`session: open requests clear failed: ${error.message}`);

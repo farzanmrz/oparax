@@ -19,7 +19,15 @@ const waiting = [{ id: "i-1", kind: "approval", label: "Sign in to linkedin.com"
 beforeEach(() => {
   db = fakeDb({
     tables: {
-      bots: [{ id: BOT, user_id: USER, open_interactions: waiting }],
+      bots: [
+        {
+          id: BOT,
+          user_id: USER,
+          open_interactions: waiting,
+          state: "working",
+          state_line: "Reading a profile",
+        },
+      ],
       agent_sessions: [
         {
           id: "a1",
@@ -45,10 +53,37 @@ afterEach(() => {
 });
 
 describe("replacing a bot chat's dead session", () => {
-  test("clears the requests that waited in the old session", async () => {
+  test("clears the requests that waited in the old session, and shows the bot idle", async () => {
     const row = await ensureSession({ userId: USER, botId: BOT, mode: "bot" });
     expect(row.session_id).toBe("s-new");
-    expect(db.find("bots", BOT)?.open_interactions).toEqual([]);
+    expect(db.find("bots", BOT)).toMatchObject({
+      open_interactions: [],
+      state: "idle",
+      state_line: "",
+    });
+  });
+
+  test("a second replacer that removes nothing leaves the new session's requests", async () => {
+    const fresh = [{ id: "i-2", kind: "approval", label: "Send the email" }];
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.endsWith("/session")) return Response.json({ sessionId: "s-new" });
+      // While this request asks Eve about the old session, another request replaces it, and the
+      // new session asks for an approval and starts working.
+      const old = db.rows("agent_sessions").splice(0, 1)[0];
+      db.rows("agent_sessions").push({ ...old, id: "a2", session_id: "s-new" });
+      Object.assign(db.find("bots", BOT) ?? {}, { open_interactions: fresh });
+      return Response.json({ code: "session_expired" }, { status: 409 });
+    });
+    await ensureSession({ userId: USER, botId: BOT, mode: "bot" });
+    expect(db.find("bots", BOT)).toMatchObject({ open_interactions: fresh, state: "working" });
+  });
+
+  test("a failing delete of the dead session stops the replacement", async () => {
+    db.fail("agent_sessions", "delete");
+    await expect(ensureSession({ userId: USER, botId: BOT, mode: "bot" })).rejects.toThrow(
+      "dead session delete failed",
+    );
+    expect(db.find("bots", BOT)?.open_interactions).toEqual(waiting);
   });
 
   test("a live session keeps its requests", async () => {
