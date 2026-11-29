@@ -8,7 +8,7 @@ vi.mock("@/lib/usage/ledger", () => ({ overCap: async () => false }));
 
 const { readBotState } = await import("@/lib/bots/state");
 const { readByIds } = await import("@/lib/bots/rows");
-const { IDS_PER_READ, STATE_ROWS } = await import("@/lib/limits");
+const { HISTORY_ROWS, IDS_PER_READ, STATE_ROWS } = await import("@/lib/limits");
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const BOT = "33333333-3333-4333-8333-333333333333";
@@ -264,5 +264,30 @@ describe("a person emailed long ago", () => {
     expect(ids[0]).toBe("first-1");
     expect(ids).toHaveLength(STATE_ROWS + 1);
     expect(ids).not.toContain("old-discarded");
+  });
+});
+
+describe("a very long chat", () => {
+  test("shows its newest messages, oldest first", async () => {
+    db.rows("agent_sessions").length = 0;
+    db.rows("chat_messages").length = 0;
+    for (let id = 1; id <= HISTORY_ROWS + 50; id++) {
+      db.rows("chat_messages").push({
+        id,
+        bot_id: BOT,
+        user_id: USER,
+        role: id % 2 ? "owner" : "bot",
+        text: `m-${id}`,
+      });
+    }
+    const state = await readBotState({
+      user: { id: USER },
+      supabase: db.client,
+      bot: { id: BOT, user_id: USER, open_interactions: [] },
+    } as never);
+    const texts = state.history.map((row) => row.text);
+    expect(texts).toHaveLength(HISTORY_ROWS);
+    expect(texts[0]).toBe("m-51");
+    expect(texts.at(-1)).toBe(`m-${HISTORY_ROWS + 50}`);
   });
 });

@@ -50,6 +50,11 @@ export const ANSWERED_REPLY_CHARS = 300;
  */
 export const STATE_ROWS = 300;
 /**
+ * Assistant's default: the newest chat messages shown from the database before the bot's session
+ * carries the conversation itself (the API answers at most 1000 rows).
+ */
+export const HISTORY_ROWS = 300;
+/**
  * Assistant's default: the most ids one read asks for by name, so a long list of people is read in
  * several requests and no request grows past what an address can carry.
  */

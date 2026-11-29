@@ -9,7 +9,12 @@ import {
   WAITING_FOLLOW_UPS,
   WAITING_PEOPLE,
 } from "@/lib/bots/rows";
-import { FIRST_EMAILS_PER_BOT_PER_DAY, MAX_BOTS_TOTAL, STATE_ROWS } from "@/lib/limits";
+import {
+  FIRST_EMAILS_PER_BOT_PER_DAY,
+  HISTORY_ROWS,
+  MAX_BOTS_TOTAL,
+  STATE_ROWS,
+} from "@/lib/limits";
 import type { OwnedBot } from "@/lib/owner";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/lib/supabase/database.types";
@@ -302,9 +307,13 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
       .select("role, text")
       .eq("bot_id", bot.id)
       .eq("user_id", user.id)
-      .order("id");
+      // The newest messages, so a very long chat never drops them; shown oldest first.
+      .order("id", { ascending: false })
+      .limit(HISTORY_ROWS);
     if (error) fail("history", error);
-    history = data.map((row) => ({ role: row.role === "owner" ? "owner" : "bot", text: row.text }));
+    history = data
+      .reverse()
+      .map((row) => ({ role: row.role === "owner" ? "owner" : "bot", text: row.text }));
   }
 
   const enabled = new Set((links.data ?? []).map((row) => row.skill_id));
