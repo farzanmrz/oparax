@@ -1,0 +1,44 @@
+import { defineDynamic, defineTool } from "eve/tools";
+import { z } from "zod";
+import { memoryOf, modeOf } from "@/lib/agent/ctx";
+import { track } from "@/lib/analytics/events";
+import { MEMORY_LIMITS, readMemory, saveMemory } from "@/lib/memory/memory";
+
+const field = (max: number) => z.string().max(max).optional();
+
+const saveBusinessMemory = defineTool({
+  description: [
+    "Saves fields of the owner's business memory, which every one of their bots reads.",
+    "Use it after each answer in the business memory conversation, for the fields that answer settles.",
+    `Pass any of sells, buyers, proof and voice as short plain sentences in the owner's words, at most ${MEMORY_LIMITS.sells}, ${MEMORY_LIMITS.buyers}, ${MEMORY_LIMITS.proof} and ${MEMORY_LIMITS.voice} characters.`,
+    "It returns whether the fields were saved and whether the memory is now complete enough to set up a bot.",
+  ].join(" "),
+  inputSchema: z.object({
+    sells: field(MEMORY_LIMITS.sells),
+    buyers: field(MEMORY_LIMITS.buyers),
+    proof: field(MEMORY_LIMITS.proof),
+    voice: field(MEMORY_LIMITS.voice),
+  }),
+  async execute(input, ctx) {
+    const { userId } = await memoryOf(ctx);
+    const patch = Object.fromEntries(
+      Object.entries(input).filter(([, value]) => value !== undefined),
+    );
+    if (Object.keys(patch).length === 0) {
+      return "REFUSED: no field was given. Pass at least one of sells, buyers, proof and voice.";
+    }
+    // The tool writes on top of whatever the owner last saved, including edits made by hand.
+    const current = await readMemory(userId);
+    const saved = await saveMemory(userId, patch, current.version);
+    if (!saved.ok) {
+      return saved.error === "stale"
+        ? "REFUSED: the memory changed while saving. Call save_business_memory again with the same fields."
+        : "REFUSED: a field is too long or looks like a password or key. Shorten it, and never store a credential.";
+    }
+    track("memory_saved", { source: "typed" }, userId);
+    const after = await readMemory(userId);
+    return { text: after.doneAt ? "Saved. The memory is ready for a first bot." : "Saved." };
+  },
+});
+
+export default defineDynamic((ctx) => (modeOf(ctx) === "memory" ? saveBusinessMemory : null));
