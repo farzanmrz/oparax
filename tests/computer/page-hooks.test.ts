@@ -85,3 +85,45 @@ describe("the popup hooks of one command", () => {
     expect(dom.window.open).toBe(originalOpen);
   });
 });
+
+describe("other ways a page opens a new tab", () => {
+  test("an image-map area and a link aimed by the page's base target are caught", () => {
+    run(driver.hookPopups, "oparaxPopup", Date.now() + 60_000);
+    expect(click('<area href="https://www.linkedin.com/in/ann" target="_blank">')).toBe(true);
+    const base = dom.window.document.createElement("base");
+    base.setAttribute("target", "_blank");
+    dom.window.document.head.append(base);
+    expect(click('<a href="https://www.linkedin.com/in/bo">x</a>')).toBe(true);
+    expect(sent).toEqual(["https://www.linkedin.com/in/ann", "https://www.linkedin.com/in/bo"]);
+  });
+
+  test("a form aimed at a new tab, by its button, itself or the base, submits in the page", () => {
+    run(driver.hookPopups, "oparaxPopup", Date.now() + 60_000);
+    const { document } = dom.window;
+    document.body.innerHTML =
+      '<form id="a" action="https://www.linkedin.com/in/cy"><button id="go" formtarget="_blank">go</button></form>' +
+      '<form id="b" target="_blank" action="https://www.linkedin.com/in/di"></form>' +
+      '<form id="c" action="https://www.linkedin.com/in/ed"></form>';
+    const form = (id: string) => document.getElementById(id) as HTMLFormElement;
+    form("a").requestSubmit(document.getElementById("go") as HTMLButtonElement);
+    expect(document.getElementById("go")?.hasAttribute("formtarget")).toBe(false);
+    expect(form("a").getAttribute("target")).toBe("_self");
+    form("b").submit();
+    expect(form("b").getAttribute("target")).toBe("_self");
+    const base = document.createElement("base");
+    base.setAttribute("target", "_blank");
+    document.head.append(base);
+    form("c").requestSubmit();
+    expect(form("c").getAttribute("target")).toBe("_self");
+  });
+
+  test("a form aimed at the page itself is left alone, and the hooks come off after", () => {
+    run(driver.hookPopups, "oparaxPopup", Date.now() + 60_000);
+    const { document } = dom.window;
+    document.body.innerHTML = '<form id="f" target="_blank" action="https://example.com/s"></form>';
+    const form = document.getElementById("f") as HTMLFormElement;
+    run(driver.unhookPopups);
+    form.submit();
+    expect(form.getAttribute("target")).toBe("_blank");
+  });
+});

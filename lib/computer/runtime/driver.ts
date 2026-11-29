@@ -173,9 +173,10 @@ async function guard(page, approved) {
 const settle = (page) => page.waitForNetworkIdle({ idleTime: 500, timeout: 8000 }).catch(() => {});
 
 // A tab the page opens loads before a guard can be set on it: puppeteer documents no hook ahead
-// of a new tab's first request. So the page's own ways to open one (a link with a target, and
+// of a new tab's first request. So the page's own ways to open one (a link or area with a target,
 // window.open) are caught in the page and open nothing; the driver opens each address itself in a
-// tab guarded before it loads. An address the hook cannot report opens nothing. The hooks are
+// tab guarded before it loads. A form aimed at a new tab is kept in the page instead, where the
+// main page's guard checks it. An address the hook cannot report opens nothing. The hooks are
 // removed after each command so the owner's own popups work, and pass everything through after
 // their deadline in case the command's process was killed before it removed them.
 const POPUP_HOOK = 'oparaxPopup';
@@ -192,27 +193,48 @@ function hookPopups(hook, until) {
     const name = (target || '').toLowerCase();
     return !!name && name !== '_self' && name !== '_top' && name !== '_parent';
   };
-  const flag = { until, open: window.open };
+  const baseTarget = () => {
+    const base = document.querySelector('base[target]');
+    return base ? base.getAttribute('target') : '';
+  };
+  const flag = { until, open: window.open, submit: HTMLFormElement.prototype.submit };
+  const retarget = (form, submitter) => {
+    const asked = (submitter && submitter.getAttribute('formtarget')) || form.getAttribute('target') || baseTarget();
+    if (!newTab(asked)) return;
+    if (submitter) submitter.removeAttribute('formtarget');
+    form.setAttribute('target', '_self');
+  };
   flag.hookedOpen = function (url) {
     if (!live()) return flag.open.apply(window, arguments);
     if (url) send(url);
     return null;
   };
+  flag.hookedSubmit = function () {
+    if (live()) retarget(this, null);
+    return flag.submit.apply(this, arguments);
+  };
   flag.onClick = (event) => {
     if (!live()) return;
-    const link = event.target && event.target.closest ? event.target.closest('a[href]') : null;
-    if (!link || !newTab(link.getAttribute('target'))) return;
+    const link = event.target && event.target.closest ? event.target.closest('a[href],area[href]') : null;
+    if (!link || !newTab(link.getAttribute('target') || baseTarget())) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     send(link.href);
   };
+  flag.onSubmit = (event) => {
+    if (live() && event.target instanceof HTMLFormElement) retarget(event.target, event.submitter || null);
+  };
   flag.uninstall = () => {
     if (window.open === flag.hookedOpen) window.open = flag.open;
+    if (HTMLFormElement.prototype.submit === flag.hookedSubmit) HTMLFormElement.prototype.submit = flag.submit;
     document.removeEventListener('click', flag.onClick, true);
+    document.removeEventListener('submit', flag.onSubmit, true);
     if (window.__oparaxPopups === flag) delete window.__oparaxPopups;
   };
   window.open = flag.hookedOpen;
+  HTMLFormElement.prototype.submit = flag.hookedSubmit;
   document.addEventListener('click', flag.onClick, true);
+  document.addEventListener('submit', flag.onSubmit, true);
   window.__oparaxPopups = flag;
 }
 function unhookPopups() {
@@ -347,9 +369,20 @@ async function run(command) {
     if (command.approve) remember(command.approve);
     const approved = approvedToday();
     const b = await browser();
+    // A tab opened some other way during the command is checked the moment it appears and again
+    // when the command ends, without waiting for it to load.
     const opened = [];
+    const check = async (page, url) => {
+      const stop = await verdict(url, approved);
+      if (stop) await page.close().catch(() => {});
+      return stop;
+    };
     const onTarget = (target) => {
-      if (target.type() === 'page') opened.push(target.page().catch(() => null));
+      if (target.type() !== 'page') return;
+      opened.push(target.page().then(async (page) => {
+        if (!page) return null;
+        return { page, stop: await check(page, target.url()) };
+      }).catch(() => null));
     };
     b.on('targetcreated', onTarget);
     let result;
@@ -371,15 +404,10 @@ async function run(command) {
       b.off('targetcreated', onTarget);
     }
     for (const url of popups.wanted) stopped = stopped || (await openPopup(b, url, approved));
-    // A tab opened some other way during the command is checked after it loaded.
-    for (const page of await Promise.all(opened)) {
-      if (!page) continue;
-      await settle(page);
-      const stop = await verdict(page.url(), approved);
-      if (stop) {
-        await page.close().catch(() => {});
-        stopped = stopped || stop;
-      }
+    for (const tab of await Promise.all(opened)) {
+      if (!tab) continue;
+      const stop = tab.stop || (tab.page.isClosed() ? null : await check(tab.page, tab.page.url()));
+      stopped = stopped || stop;
     }
     // LinkedIn changes pages without a navigation: an unapproved profile now showing is undone.
     const current = await activePage(b);
