@@ -476,23 +476,26 @@ async function findField(page, onSite, selector) {
 }
 
 // Where Enter in this field would send the form, read in the page: the form's default button (the
-// first submit button among the form's fields, including ones linked to it by form=) sends to its
-// own formaction when it sets one, otherwise to the form's action; a field outside a form stays on
-// the page. Null while the field does not hold focus.
-function enterTarget(el) {
+// first submit button in tree order whose form is this one, image buttons and ones linked to it by
+// form= included) sends to its own formaction when it sets one, otherwise to the form's action; a
+// field outside a form stays on the page. Null while the field does not hold focus, unless the
+// caller asks where the form sends regardless of focus (focused = false). Runs in the page, so it
+// stays self-contained.
+function enterTarget(el, focused = true) {
   const here = el.ownerDocument.location.href;
-  if (el.getRootNode().activeElement !== el) return null;
+  if (focused && el.getRootNode().activeElement !== el) return null;
   const form = el.form;
   if (!form) return { here, to: here };
-  const button = Array.from(form.elements).find((b) => (b.tagName === 'BUTTON' && b.type === 'submit') || (b.tagName === 'INPUT' && (b.type === 'submit' || b.type === 'image')));
+  const button = Array.from(form.getRootNode().querySelectorAll('button,input')).find((b) => b.form === form && ((b.tagName === 'BUTTON' && b.type === 'submit') || (b.tagName === 'INPUT' && (b.type === 'submit' || b.type === 'image'))));
   // The button's formaction resolved as the browser's formAction property does it.
   const own = button && button.getAttribute('formaction');
   return { here, to: own ? new URL(own, el.ownerDocument.baseURI).href : form.action };
 }
 
+// Before anything is typed: the field's form, through its default button, sends to the site.
 async function submitsToSite(field, onSite) {
-  const action = await field.evaluate((el) => (el.form && el.form.action) || location.href);
-  return onSite(action);
+  const target = await field.evaluate(enterTarget, false).catch(() => null);
+  return Boolean(target) && onSite(target.to);
 }
 
 // Enter goes only to a focused field on the login's site whose form sends to that site.
@@ -647,7 +650,7 @@ async function fill(input, viewers) {
 }
 
 // The page hooks, the typing loop and the lock are exported too, so tests run them against stand-ins.
-module.exports = { shot, fill, hookPopups, unhookPopups, typeInto, enterTarget, pressEnter, blockLeaks, tryLock, releaseLock };
+module.exports = { shot, fill, hookPopups, unhookPopups, typeInto, enterTarget, submitsToSite, pressEnter, blockLeaks, tryLock, releaseLock };
 
 if (require.main === module) {
   let command = null;

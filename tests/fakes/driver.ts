@@ -18,7 +18,8 @@ export type Driver = {
     cancelled: () => boolean,
     onSite: (url: string) => boolean,
   ) => Promise<boolean>;
-  enterTarget: (el: unknown) => { here: string; to: string } | null;
+  enterTarget: (el: unknown, focused?: boolean) => { here: string; to: string } | null;
+  submitsToSite: (field: unknown, onSite: (url: string) => boolean) => Promise<boolean>;
   pressEnter: (page: unknown, field: unknown, onSite: (url: string) => boolean) => Promise<boolean>;
   blockLeaks: (
     page: unknown,
