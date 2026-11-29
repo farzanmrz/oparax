@@ -53,6 +53,9 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
   const [note, setNote] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const typed = useRef(false);
+  // This tab's own Hand back is in flight: the computer closes the control socket before the route
+  // answers, and that close must not release a second time with the old epoch.
+  const handingBack = useRef(false);
   const held = useRef<{ kind: ViewGrant["kind"] | null; epoch: number | null }>({
     kind: null,
     epoch: null,
@@ -114,7 +117,12 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
     if (epoch === null) return;
     setPending(true);
     setNote(null);
-    const result = await postJson(`/api/bots/${botId}/computer/control`, { take, epoch });
+    if (!take) handingBack.current = true;
+    const result = await postJson(`/api/bots/${botId}/computer/control`, { take, epoch }).finally(
+      () => {
+        handingBack.current = false;
+      },
+    );
     setPending(false);
     if (!result.ok && result.error === "stale") {
       // A control view from the old epoch no longer holds anything: it is dropped.
@@ -127,6 +135,7 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
       return;
     }
     show(result, take ? "control" : "observe");
+    if (result.ok) setNote(null);
     void refresh();
   }
 
@@ -146,6 +155,7 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
   );
 
   async function onClosed() {
+    if (handingBack.current) return;
     const wasControl = held.current.kind === "control";
     setView(null);
     if (!wasControl) {

@@ -67,7 +67,10 @@ beforeEach(async () => {
       return Response.json({ ...(initial as object), computer: { epoch: latestEpoch } });
     const route = path.split("/").at(-1) ?? "";
     posts.push({ path: route, body: JSON.parse(init?.body ?? "{}") });
-    return Response.json(answers[route]?.shift() ?? { ok: false, error: "unavailable" });
+    // An answer may be a step to run while the request is in flight.
+    const answer = answers[route]?.shift();
+    if (typeof answer === "function") return Response.json(await answer());
+    return Response.json(answer ?? { ok: false, error: "unavailable" });
   });
   root = createRoot(container);
   await act(async () => root.render(<ComputerScreen initial={initial} />));
@@ -120,5 +123,23 @@ describe("an old tab after a newer tab took control", () => {
     posts.length = 0;
     await press("Take control");
     expect(posts).toEqual([{ path: "control", body: { take: true, epoch: 5 } }]);
+  });
+});
+
+describe("this tab's own hand back", () => {
+  test("the control socket closing before the answer releases nothing twice and warns of nothing", async () => {
+    latestEpoch = 3;
+    answers.control.push(
+      async () => {
+        await closeView?.();
+        return grant(3);
+      },
+      { ok: false, error: "stale" },
+    );
+    await press("Hand back");
+    expect(posts).toEqual([{ path: "control", body: { take: false, epoch: 2 } }]);
+    expect(container.textContent).not.toContain(codes.stale);
+    expect(viewKind()).toBe("observe");
+    expect(container.textContent).toContain("Take control");
   });
 });
