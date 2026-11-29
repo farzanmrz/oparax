@@ -34,3 +34,26 @@ test("pressing + makes a bot in setup without counting a created bot: that happe
   expect(db.rows("bots")).toEqual([expect.objectContaining({ user_id: USER, setup_state: "who" })]);
   expect(track).not.toHaveBeenCalledWith("bot_created", expect.anything(), USER);
 });
+
+test("pressing + before the business memory is finished makes nothing", async () => {
+  db.rows("accounts")[0].memory_done_at = null;
+  expect(await createBot(USER)).toEqual({ ok: false, error: "invalid" });
+  expect(db.rows("bots")).toEqual([]);
+});
+
+test("pressing + while a bot is still in setup returns that bot", async () => {
+  db.rows("bots").push({
+    id: "bot-in-setup",
+    user_id: USER,
+    setup_state: "where",
+    deleting_at: null,
+  });
+  expect(await createBot(USER)).toEqual({ ok: true, id: "bot-in-setup" });
+  expect(db.rows("bots")).toHaveLength(1);
+});
+
+test("pressing + with no free bot place answers botLimit", async () => {
+  db.on("sb_slots_left", () => 0);
+  expect(await createBot(USER)).toEqual({ ok: false, error: "botLimit" });
+  expect(db.rows("bots")).toEqual([]);
+});

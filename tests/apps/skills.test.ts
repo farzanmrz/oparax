@@ -35,6 +35,7 @@ const MINE_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const THEIRS = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
 const botSkills = await import("@/app/api/bots/[botId]/skills/route");
+const skills = await import("@/app/api/skills/route");
 
 const params = { params: Promise.resolve({ botId: BOT }) };
 const put = (skillIds: string[]) =>
@@ -73,5 +74,25 @@ describe("a bot's skills", () => {
     failLink = true;
     await expect(put([MINE_B])).rejects.toThrow();
     expect(linked()).toEqual([MINE_A]);
+  });
+});
+
+describe("another account's skill", () => {
+  const send = (method: string, body: unknown) =>
+    new Request("http://x/", { method, body: JSON.stringify(body) });
+
+  test("the bot's skills route refuses it and changes no link", async () => {
+    expect((await put([MINE_A, THEIRS])).status).toBe(404);
+    expect(linked()).toEqual([MINE_A]);
+  });
+
+  test("editing it is refused and it keeps its text", async () => {
+    expect((await skills.PATCH(send("PATCH", { id: THEIRS, name: "Mine now" }))).status).toBe(404);
+    expect(admin.find("skills", THEIRS)?.name).toBe("C");
+  });
+
+  test("deleting it is refused and it stays", async () => {
+    expect((await skills.DELETE(send("DELETE", { id: THEIRS }))).status).toBe(404);
+    expect(admin.find("skills", THEIRS)).toBeDefined();
   });
 });

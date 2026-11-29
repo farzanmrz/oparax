@@ -118,3 +118,45 @@ describe("take control", () => {
     expect(reachComputer).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the small preview", () => {
+  test.each([
+    [
+      "asleep",
+      computer({ status: "ready", granted_until: new Date(NOW.getTime() - 1).toISOString() }),
+    ],
+    ["filling in a sign-in", computer({ filling: true })],
+    ["never started", null],
+  ])("%s answers 204 and asks no computer", async (_name, row) => {
+    setup(row);
+    expect((await routes.preview.GET(new Request("http://x/"), params)).status).toBe(204);
+    expect(proxy).not.toHaveBeenCalled();
+    expect(reachComputer).not.toHaveBeenCalled();
+  });
+});
+
+describe("keeping the computer awake", () => {
+  test("a stale epoch is refused and nothing is extended", async () => {
+    const answer = await routes.extend.POST(post({ epoch: 3 }), params);
+    expect(answer.status).toBe(409);
+    expect(reachComputer).not.toHaveBeenCalled();
+  });
+
+  test("when the proxy's last input is too old the computer is not extended", async () => {
+    proxy.mockResolvedValue(Response.json({ lastInput: NOW.getTime() - 60 * 60_000 }));
+    expect(await (await routes.extend.POST(post({ epoch: 4 }), params)).json()).toEqual({
+      ok: true,
+      extended: false,
+    });
+    expect(reachComputer).not.toHaveBeenCalled();
+  });
+
+  test("recent input extends it", async () => {
+    proxy.mockResolvedValue(Response.json({ lastInput: NOW.getTime() - 1_000 }));
+    expect(await (await routes.extend.POST(post({ epoch: 4 }), params)).json()).toEqual({
+      ok: true,
+      extended: true,
+    });
+    expect(reachComputer).toHaveBeenCalledTimes(1);
+  });
+});

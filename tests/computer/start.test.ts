@@ -5,12 +5,13 @@ let db: FakeDb;
 const recordUsage = vi.fn();
 const stop = vi.fn();
 const getOrCreate = vi.fn();
+const overCap = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
 vi.mock("@/lib/analytics/events", () => ({ track: () => {} }));
 vi.mock("@/lib/observability/posthog-server", () => ({ reportServerLog: () => {} }));
 vi.mock("@/lib/usage/ledger", () => ({
-  overCap: async () => false,
+  overCap: (...a: unknown[]) => overCap(...a),
   recordUsage: (...a: unknown[]) => recordUsage(...a),
 }));
 vi.mock("@vercel/sandbox", () => ({
@@ -28,6 +29,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   vi.stubEnv("BOT_SESSION_SECRET", "s".repeat(32));
   recordUsage.mockReset();
+  overCap.mockReset().mockResolvedValue(false);
   stop.mockReset().mockResolvedValue({});
   // A machine whose address is not https, so the start fails right after it is created.
   getOrCreate.mockReset().mockResolvedValue({
@@ -66,5 +68,15 @@ describe("starting the computer", () => {
     });
     await reachComputer({ id: BOT, user_id: USER });
     expect(stop).not.toHaveBeenCalled();
+  });
+
+  test("at the daily cap the computer is neither started nor extended", async () => {
+    overCap.mockResolvedValue(true);
+    expect(await reachComputer({ id: BOT, user_id: USER })).toEqual({
+      ok: false,
+      error: "capReached",
+    });
+    expect(getOrCreate).not.toHaveBeenCalled();
+    expect(recordUsage).not.toHaveBeenCalled();
   });
 });
