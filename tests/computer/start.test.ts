@@ -206,6 +206,51 @@ describe("a database error around the start claim", () => {
   });
 });
 
+describe("a caller that waited for another caller's start", () => {
+  const released = () => db.rpc.mock.calls.filter(([name]) => name === "sb_release_run").length;
+  // Another caller holds the start claim for `seconds`, and its start fails, so this one claims.
+  function heldFor(seconds: number) {
+    const until = NOW.getTime() + seconds * 1000;
+    db.on("sb_claim_run", () => Date.now() >= until);
+  }
+
+  test("the cap crossed during the wait: nothing is started and the claim is released", async () => {
+    heldFor(4);
+    overCap.mockResolvedValueOnce(false).mockResolvedValue(true);
+    const reached = reachComputer({ id: BOT, user_id: USER });
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(await reached).toEqual({ ok: false, error: "capReached" });
+    expect(getOrCreate).not.toHaveBeenCalled();
+    expect(db.rows("computers")).toEqual([]);
+    expect(released()).toBe(1);
+  });
+
+  test("a capOnlySpend caller whose live machine stopped during the wait must pass the cap", async () => {
+    heldFor(4);
+    const vm = {
+      status: "running",
+      expiresAt: new Date(NOW.getTime() + 30 * 60_000),
+    };
+    // Live on entry, stopped after the wait; the cap is reached throughout.
+    get.mockResolvedValueOnce(vm).mockRejectedValue(new Error("stopped"));
+    overCap.mockResolvedValue(true);
+    const reached = reachComputer({ id: BOT, user_id: USER }, { capOnlySpend: true });
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(await reached).toEqual({ ok: false, error: "capReached" });
+    expect(getOrCreate).not.toHaveBeenCalled();
+  });
+
+  test("with too little of the shared time left for a start, it answers computerFailed", async () => {
+    heldFor(200);
+    const reached = reachComputer({ id: BOT, user_id: USER });
+    await vi.advanceTimersByTimeAsync(202_000);
+    expect(await reached).toEqual({ ok: false, error: "computerFailed" });
+    expect(getOrCreate).not.toHaveBeenCalled();
+    expect(db.rows("computers")).toEqual([]);
+    expect(released()).toBe(1);
+  });
+});
+
 /** A machine that really runs, with `minutesLeft` before it stops, whose every command succeeds. */
 function runningVm(minutesLeft: number) {
   const vm = {

@@ -27,6 +27,11 @@ const START_WAIT_MS = 240_000;
 const POLL_MS = 2_000;
 /** Longer than a whole start, so a live starter never loses its claim to a waiting caller. */
 const START_CLAIM_SECONDS = 360;
+/**
+ * Assistant's default: the least of the shared wait-and-start time a caller must have left to
+ * start a computer itself; with less, it answers computerFailed rather than run past its budget.
+ */
+const START_MIN_MS = 120_000;
 
 // The computer reaches the public web only: never this platform's private, loopback or link-local
 // ranges. The browser's own navigation policy (runtime/driver.ts) refuses the same hosts.
@@ -126,8 +131,7 @@ async function installRuntime(vm: Sandbox): Promise<string> {
 }
 
 /** Starts the display, the browser and the proxy once per machine, shared by concurrent callers. */
-async function startRuntime(vm: Sandbox, dir: string): Promise<boolean> {
-  const deadline = Date.now() + START_WAIT_MS;
+async function startRuntime(vm: Sandbox, dir: string, deadline: number): Promise<boolean> {
   let mode = "fresh";
   while (Date.now() < deadline) {
     const check = await vm.runCommand("bash", [`${dir}/job.sh`, "inspect", mode]);
@@ -196,11 +200,10 @@ async function writeRow(bot: BotRef, patch: Partial<Tables<"computers">>): Promi
  * minutes and stores the stop time the SDK reports. No extension is bought over the cap.
  */
 export async function reachComputer(bot: BotRef, options: ReachOptions = {}): Promise<Reached> {
-  const refuse = options.capOnlySpend ? !(await liveSandbox(bot.id)) : true;
-  if (refuse && (await overCap(bot.user_id))) {
-    track("cap_reached", { limit: "spend" }, bot.user_id);
-    return { ok: false, error: "capReached" };
-  }
+  if (await capRefuses(bot, options)) return { ok: false, error: "capReached" };
+  // Waiting for another caller's start and making one's own share this one budget, so a call
+  // never runs past it and the start claim always outlives it.
+  const deadline = Date.now() + START_WAIT_MS;
   let wasRunning = isRunning(await readRow(bot.id));
   // Claim or wait: one caller starts a sleeping computer; the others wait for its claim, then find
   // it running. Only the caller that starts it may stop the machine or mark it failed, so a second
@@ -208,7 +211,7 @@ export async function reachComputer(bot: BotRef, options: ReachOptions = {}): Pr
   let holder: string | null = null;
   if (!wasRunning) {
     try {
-      holder = await claimStart(bot.id);
+      holder = await claimStart(bot.id, deadline);
     } catch (error) {
       reportServerLog(
         "computer: start claim failed",
@@ -226,6 +229,12 @@ export async function reachComputer(bot: BotRef, options: ReachOptions = {}): Pr
   try {
     if (holder) {
       wasRunning = isRunning(await readRow(bot.id));
+      if (!wasRunning && deadline - Date.now() < START_MIN_MS) {
+        return { ok: false, error: "computerFailed" };
+      }
+      // The wait can outlast the machine and cross the cap: both are checked again right before a
+      // create or resume, so a stopped machine is resumed only within the cap.
+      if (await capRefuses(bot, options)) return { ok: false, error: "capReached" };
       starting = !wasRunning;
       if (starting) await writeRow(bot, { status: "starting" });
     }
@@ -257,7 +266,8 @@ export async function reachComputer(bot: BotRef, options: ReachOptions = {}): Pr
       throw new Error("computer: the computer's address is not plain https");
     }
     const dir = await installRuntime(vm);
-    if (!(await startRuntime(vm, dir))) throw new Error("computer: the runtime did not start");
+    if (!(await startRuntime(vm, dir, deadline)))
+      throw new Error("computer: the runtime did not start");
 
     const left = until - Date.now();
     let extended = false;
@@ -335,10 +345,20 @@ export async function reachComputer(bot: BotRef, options: ReachOptions = {}): Pr
   }
 }
 
-/** The start claim's id once held, or null when another start held it for the whole wait. */
-async function claimStart(botId: string): Promise<string | null> {
+/**
+ * Over the cap, nothing new is spent: a caller may only use a machine that is live and paid for,
+ * and only when it asks for no more (`capOnlySpend`).
+ */
+async function capRefuses(bot: BotRef, options: ReachOptions): Promise<boolean> {
+  const refuse = options.capOnlySpend ? !(await liveSandbox(bot.id)) : true;
+  if (!refuse || !(await overCap(bot.user_id))) return false;
+  track("cap_reached", { limit: "spend" }, bot.user_id);
+  return true;
+}
+
+/** The start claim's id once held, or null when another start held it until the deadline. */
+async function claimStart(botId: string, deadline: number): Promise<string | null> {
   const holder = randomUUID();
-  const deadline = Date.now() + START_WAIT_MS;
   for (;;) {
     const { data, error } = await createAdminClient().rpc("sb_claim_run", {
       p_job: `computer:${botId}`,
