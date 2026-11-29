@@ -54,12 +54,9 @@ const ticketAuth: EveAuthFn = async (request) => {
     allowed = request.method === "POST" && route === `${session}/end`;
   }
   if (!allowed) return null;
-  return {
-    authenticator: "oparax",
-    principalType: "user",
-    principalId: claims.uid,
-    attributes: claims.botId ? { botId: claims.botId, mode: claims.mode } : { mode: claims.mode },
-  };
+  const attributes: Record<string, string> = { mode: claims.mode };
+  if (claims.botId) attributes.botId = claims.botId;
+  return { authenticator: "oparax", principalType: "user", principalId: claims.uid, attributes };
 };
 
 async function storedSession(sessionId: string) {

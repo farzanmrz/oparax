@@ -76,7 +76,7 @@ export type BotState = {
 };
 
 function list<T>(value: Json, check: (item: unknown) => item is T): T[] {
-  return Array.isArray(value) ? value.filter(check) : [];
+  return Array.isArray(value) ? (value as unknown[]).filter(check) : [];
 }
 
 function isInteraction(item: unknown): item is OpenInteraction {
