@@ -10,6 +10,7 @@ import {
   SENDING_STALE_SECONDS,
 } from "@/lib/limits";
 import {
+  getMessage,
   listMessages,
   type Mail,
   replyToMessage,
@@ -17,6 +18,7 @@ import {
   sendMessage,
   updateDisplayName,
 } from "@/lib/mail/agentmail";
+import { discardUnlinkedFollowUps, genuineMessage, providerId } from "@/lib/mail/ingest";
 import { reportServerLog } from "@/lib/observability/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
@@ -107,7 +109,12 @@ async function settle(email: Email, patch: Partial<Email>, from: string[]): Prom
 }
 
 /** `sentAt` is when the email left: now for a direct answer, earlier when settled later. */
-async function finish(email: Email, sent: Sent, sentAt = new Date().toISOString()): Promise<void> {
+async function finish(
+  bot: Bot,
+  email: Email,
+  sent: Sent,
+  sentAt = new Date().toISOString(),
+): Promise<void> {
   const { error } = await createAdminClient().rpc("sb_finish_send", {
     p_email: email.id,
     p_attempt: email.attempt ?? "",
@@ -117,6 +124,51 @@ async function finish(email: Email, sent: Sent, sentAt = new Date().toISOString(
     p_follow_up_days: FOLLOW_UP_DAYS,
   });
   if (error) fail("finish", error);
+  await adoptEarlyReplies(bot, email, sent.thread_id);
+}
+
+/**
+ * A reply from another address that arrived before this send's thread id was stored could not be
+ * matched and was kept as `other`. Once the thread is known, such a message received since the
+ * claim is that person's reply and stops the follow-up. Stored rows keep no labels, so each is
+ * read again and judged by the same rules as a new message; one that cannot be read stays as it is.
+ */
+async function adoptEarlyReplies(bot: Bot, email: Email, threadId: string): Promise<void> {
+  if (!email.claimed_at || !bot.inbox_id) return;
+  const admin = createAdminClient();
+  const { data: rows, error } = await admin
+    .from("inbound_messages")
+    .select("id")
+    .eq("bot_id", bot.id)
+    .eq("kind", "other")
+    .eq("thread_id", threadId)
+    .gte("received_at", email.claimed_at);
+  if (error) fail("early replies read", error);
+  let adopted = false;
+  for (const row of rows) {
+    const message = await getMessage(bot.inbox_id, providerId(bot.id, row.id));
+    if (!message.ok || !genuineMessage(bot, message.value)) continue;
+    const { data: marked, error: markError } = await admin
+      .from("inbound_messages")
+      .update({ kind: "reply", person_id: email.person_id })
+      .eq("id", row.id)
+      .eq("bot_id", bot.id)
+      .eq("kind", "other")
+      .select("id");
+    if (markError) fail("early reply write", markError);
+    if (marked.length > 0) {
+      adopted = true;
+      track("reply_received", {}, bot.user_id);
+    }
+  }
+  if (!adopted) return;
+  const { error: cancelError } = await admin.rpc("sb_cancel_follow_up", {
+    p_user: bot.user_id,
+    p_person: email.person_id,
+    p_reason: "reply",
+  });
+  if (cancelError) fail("follow-up cancel", cancelError);
+  await discardUnlinkedFollowUps(bot.user_id, email.person_id);
 }
 
 /** Whether the recipient is still a saved person with this address, and not suppressed. */
@@ -223,6 +275,7 @@ export function sendOutcome(answer: Mail<Sent>): SendOutcome {
 
 /** Stores AgentMail's answer to a send of `email` (status `sending` or `unconfirmed`). */
 async function record(
+  bot: Bot,
   email: Email,
   answer: Mail<Sent>,
   by: "owner" | "bot",
@@ -230,7 +283,7 @@ async function record(
 ): Promise<SendResult> {
   const outcome = sendOutcome(answer);
   if (outcome.next === "sent") {
-    await finish(email, outcome.sent, sentAt);
+    await finish(bot, email, outcome.sent, sentAt);
     track("email_sent", { kind: kindOf(email), by }, email.user_id);
     return { ok: true };
   }
@@ -285,6 +338,8 @@ export async function sendEmail(input: {
   }
 
   const attempt = randomUUID();
+  // At or just before the claim's own time, so a reply that came after the claim is never missed.
+  const claimedAt = new Date().toISOString();
   const { data: claim, error: claimError } = await createAdminClient().rpc("sb_claim_email", {
     p_email: email.id,
     p_bot: bot.id,
@@ -311,7 +366,7 @@ export async function sendEmail(input: {
     track("cap_reached", { limit: "emails" }, bot.user_id);
     return { ok: false, error: "emailsCapReached" };
   }
-  const claimed: Email = { ...email, attempt, status: "sending" };
+  const claimed: Email = { ...email, attempt, status: "sending", claimed_at: claimedAt };
   // The claim locked the bot row, so the trust read now is the trust at the moment of sending.
   if (input.by === "bot" && !(await stillTrusted(bot.id))) {
     await settle(claimed, { status: "draft", held: email.held }, ["sending"]);
@@ -326,7 +381,7 @@ export async function sendEmail(input: {
     await settle(claimed, { status: "discarded" }, ["sending"]);
     return { ok: false, error: "stale" };
   }
-  return record(claimed, await deliver(bot, claimed), input.by);
+  return record(bot, claimed, await deliver(bot, claimed), input.by);
 }
 
 async function stillTrusted(botId: string): Promise<boolean> {
@@ -397,7 +452,7 @@ export async function settleUnconfirmed(bot: Bot, email: Email, canDeliver = tru
     // 409 is a request still in flight or a changed payload; both stay unconfirmed. A repeat
     // answered from the original send left at the claim, not now.
     if (answer.ok || answer.kind === "definite") {
-      await record(email, answer, "bot", email.claimed_at ?? undefined);
+      await record(bot, email, answer, "bot", email.claimed_at ?? undefined);
     }
     return;
   }
@@ -410,7 +465,7 @@ export async function settleUnconfirmed(bot: Bot, email: Email, canDeliver = tru
     track("email_failed", {}, email.user_id);
     return;
   }
-  await finish(email, found.sent, found.sentAt);
+  await finish(bot, email, found.sent, found.sentAt);
 }
 
 function startOfUtcDay(): string {

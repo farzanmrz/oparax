@@ -31,6 +31,20 @@ function fail(what: string, error: { message: string } | null): never {
   throw new Error(`ingest: ${what} failed: ${error?.message ?? "no row"}`);
 }
 
+/**
+ * Whether a received message is genuine mail from someone else: not the bot's own or sent mail,
+ * not refused as spam or unauthenticated, not a mailer-daemon. Every stored reply passes this.
+ */
+export function genuineMessage(bot: Bot, message: Message): boolean {
+  const sender = addressOf(message.from);
+  return (
+    !message.labels.includes("sent") &&
+    sender !== bot.email_address &&
+    !message.labels.some((label) => UNTRUSTED_LABELS.has(label)) &&
+    !DAEMON.test(sender)
+  );
+}
+
 /** The bare address of `Name <user@host>` or `user@host`, lowercased. */
 function addressOf(from: string): string {
   const inBrackets = from.match(/<([^<>\s]+@[^<>\s]+)>/);

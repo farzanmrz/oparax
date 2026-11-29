@@ -6,6 +6,7 @@ const sendMessage = vi.fn();
 const replyToMessage = vi.fn();
 const listMessages = vi.fn();
 const updateDisplayName = vi.fn();
+const getMessage = vi.fn();
 const track = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
@@ -15,6 +16,7 @@ vi.mock("@/lib/mail/agentmail", () => ({
   replyToMessage: (...a: unknown[]) => replyToMessage(...a),
   listMessages: (...a: unknown[]) => listMessages(...a),
   updateDisplayName: (...a: unknown[]) => updateDisplayName(...a),
+  getMessage: (...a: unknown[]) => getMessage(...a),
 }));
 
 const { sendEmail, settleBot, settleUnconfirmed, threadSubject } = await import("@/lib/mail/send");
@@ -131,7 +133,14 @@ const stored = () => db.find("emails", EMAIL) ?? {};
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  for (const fn of [sendMessage, replyToMessage, listMessages, updateDisplayName, track]) {
+  for (const fn of [
+    sendMessage,
+    replyToMessage,
+    listMessages,
+    updateDisplayName,
+    getMessage,
+    track,
+  ]) {
     fn.mockReset();
   }
   updateDisplayName.mockResolvedValue({ ok: true, value: {} });
@@ -585,5 +594,53 @@ describe("the subject of a threaded email", () => {
   test("a parent with no subject gives none, so the written one is kept", () => {
     expect(threadSubject(null)).toBeNull();
     expect(threadSubject("  Re:  ")).toBeNull();
+  });
+});
+
+describe("a reply that arrived before the send's thread was stored", () => {
+  // Stored as `other` because no email had the thread yet; the provider still has its labels.
+  function early(id: string, receivedAt: string) {
+    db.rows("inbound_messages").push({
+      id,
+      bot_id: BOT,
+      user_id: USER,
+      kind: "other",
+      person_id: null,
+      thread_id: "thr-1",
+      received_at: receivedAt,
+    });
+  }
+  const provider = (labels: string[], from = "Bob <bob@acme.com>") => ({
+    ok: true,
+    value: { message_id: "x", labels, from, thread_id: "thr-1" },
+  });
+
+  test("a colleague's answer since the claim becomes the reply and stops the follow-up", async () => {
+    setup();
+    early("in-colleague", NOW.toISOString());
+    early("in-before", "2026-11-29T11:00:00Z");
+    getMessage.mockResolvedValue(provider(["received"]));
+    sendMessage.mockResolvedValue(sent());
+    expect(await sendEmail(input)).toEqual({ ok: true });
+    expect(db.find("inbound_messages", "in-colleague")).toMatchObject({
+      kind: "reply",
+      person_id: PERSON,
+    });
+    expect(db.find("inbound_messages", "in-before")?.kind).toBe("other");
+    expect(db.rpc).toHaveBeenCalledWith("sb_cancel_follow_up", {
+      p_user: USER,
+      p_person: PERSON,
+      p_reason: "reply",
+    });
+  });
+
+  test("a message the provider marked as spam stays other and stops nothing", async () => {
+    setup();
+    early("in-spam", NOW.toISOString());
+    getMessage.mockResolvedValue(provider(["received", "spam"]));
+    sendMessage.mockResolvedValue(sent());
+    expect(await sendEmail(input)).toEqual({ ok: true });
+    expect(db.find("inbound_messages", "in-spam")?.kind).toBe("other");
+    expect(db.rpc.mock.calls.map(([name]) => name)).not.toContain("sb_cancel_follow_up");
   });
 });
