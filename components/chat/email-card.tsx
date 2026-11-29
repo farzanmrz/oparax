@@ -52,7 +52,11 @@ function statusBadge(status: string) {
 export function EmailCard({ emailId }: { readonly emailId: string }) {
   const { state, refresh } = useChatCards();
   const [pending, setPending] = useState<Action | null>(null);
-  const [editing, setEditing] = useState<{ subject: string; body: string } | null>(null);
+  // The version is the one shown when Edit opened, so a save over a newer edit from another tab is
+  // refused as stale instead of silently replacing it; the typed text stays in the editor.
+  const [editing, setEditing] = useState<{ subject: string; body: string; version: number } | null>(
+    null,
+  );
   const [notice, setNotice] = useState<string | null>(null);
   const email = state.emails.find((row) => row.id === emailId);
   if (!email) return null;
@@ -188,7 +192,9 @@ export function EmailCard({ emailId }: { readonly emailId: string }) {
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => setEditing({ subject: email.subject, body: email.body })}
+                onClick={() =>
+                  setEditing({ subject: email.subject, body: email.body, version: email.version })
+                }
                 disabled={!ready || pending !== null}
               >
                 {chat.edit}
