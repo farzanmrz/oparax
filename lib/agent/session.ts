@@ -129,6 +129,16 @@ export async function ensureSession(owner: {
       .delete()
       .eq("id", existing.id)
       .eq("session_id", existing.session_id);
+    // The old session's open requests (an approval, a question) died with it; left on the bot
+    // they would hold the new chat's message box for a popup that no longer exists.
+    if (owner.mode === "bot" && owner.botId) {
+      const { error } = await admin
+        .from("bots")
+        .update({ open_interactions: [] })
+        .eq("id", owner.botId)
+        .eq("user_id", owner.userId);
+      if (error) throw new Error(`session: open requests clear failed: ${error.message}`);
+    }
   }
 
   // The generation names the session being replaced, so racing requests that replace the same
