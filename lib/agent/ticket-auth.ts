@@ -33,7 +33,9 @@ export function ticketAdmits(
   if (claims.scope === "session" && session) {
     return (
       (method === "GET" && route === `${session}/stream`) ||
-      (method === "POST" && route === session)
+      (method === "POST" && route === session) ||
+      // The chat's Stop button.
+      (method === "POST" && route === `${session}/cancel`)
     );
   }
   if (claims.scope === "end" && session) {

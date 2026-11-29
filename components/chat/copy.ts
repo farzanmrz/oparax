@@ -44,6 +44,7 @@ export const chat = {
   thinking: "Working",
   send: "Send",
   stop: "Stop",
+  stopFailed: "Stop did not go through. Try again.",
   messageLabel: "Message",
   placeholder: (name: string) => `Message ${name}`,
   waitForAnswer: "Answer the request above first.",

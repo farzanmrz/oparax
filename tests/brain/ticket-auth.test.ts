@@ -43,6 +43,13 @@ describe("session ticket", () => {
     expect(ticketAdmits(session, "POST", "/eve/v1/session", null)).toBe(false);
   });
 
+  test("admits Stop for its own session only", () => {
+    expect(ticketAdmits(session, "POST", "/eve/v1/session/sess-A/cancel", null)).toBe(true);
+    expect(ticketAdmits(session, "POST", "/eve/v1/session/sess-B/cancel", null)).toBe(false);
+    expect(ticketAdmits(session, "GET", "/eve/v1/session/sess-A/cancel", null)).toBe(false);
+    expect(ticketAdmits(end, "POST", "/eve/v1/session/sess-A/cancel", null)).toBe(false);
+  });
+
   test("a session ticket without a session admits nothing", () => {
     const bare = { ...base, scope: "session" as const };
     expect(ticketAdmits(bare, "POST", "/eve/v1/session/", null)).toBe(false);

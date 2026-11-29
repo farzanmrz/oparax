@@ -156,6 +156,7 @@ export function ChatConversation({
   readonly onToolDone?: (name: string) => void;
 }) {
   const [failure, setFailure] = useState<"cap" | "failed" | null>(null);
+  const [stopFailed, setStopFailed] = useState(false);
   const lastText = useRef<string | null>(null);
   const doneCalls = useRef(new Set<string>());
 
@@ -296,8 +297,16 @@ export function ChatConversation({
           disabled={resuming || held}
           disabledReason={held ? chat.waitForAnswer : undefined}
           onSend={send}
-          onStop={() => void agent.cancel().catch(() => {})}
+          onStop={() => {
+            setStopFailed(false);
+            agent.cancel().catch(() => setStopFailed(true));
+          }}
         />
+        {stopFailed ? (
+          <p role="alert" className="text-[13px] text-[var(--error)]">
+            {chat.stopFailed}
+          </p>
+        ) : null}
       </div>
       {cards ? <ApprovalDialog interactions={open} decide={decide} /> : null}
     </div>
