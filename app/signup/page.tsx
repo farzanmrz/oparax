@@ -18,12 +18,12 @@ export default async function SignupPage({
     data: { user },
   } = await supabase.auth.getUser();
   const { error, next } = await searchParams;
-  if (user) redirect(await signedInDestination(next));
+  if (user) redirect(signedInDestination(next));
 
   return (
     <>
       <PostHogUserContext id={null} email={undefined} />
-      <AuthStage fan>
+      <AuthStage>
         <OneAuthCard initial="signup" next={safeAuthDestination(next) ?? undefined} error={error} />
       </AuthStage>
     </>

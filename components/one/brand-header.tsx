@@ -5,11 +5,8 @@ import Link from "next/link";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 import { OparaxMark } from "@/components/logo";
-import { landingContent } from "@/lib/landing/content";
-import { monitorContent } from "@/lib/monitor/content";
+import { authContent as copy } from "@/lib/auth/content";
 import { cn } from "@/lib/utils";
-
-const copy = monitorContent.menu;
 
 /** The visitor header line for log in, sign up and the password pages (lab v2/one/shell.tsx OneHeader): the mark
  * and wordmark home, and a labelled Appearance switch, since there is no account. The signed-in pages have no
@@ -23,7 +20,7 @@ export function BrandHeader() {
           className="flex shrink-0 items-center gap-2 rounded-sm text-[15px] font-semibold tracking-[-0.01em] text-t1 focus-visible:outline-2 focus-visible:outline-ring"
         >
           <OparaxMark className="size-[18px]" />
-          {landingContent.brand}
+          {copy.brand}
         </Link>
         <div className="ml-auto flex items-center gap-3">
           <span aria-hidden="true" className="text-[12.5px] text-t3">

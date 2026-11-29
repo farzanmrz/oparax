@@ -1,15 +1,10 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { z } from "zod";
 import { track } from "@/lib/analytics/events";
 import { authContent } from "@/lib/auth/content";
-import {
-  oauthUrl,
-  refreshXOAuthUrl,
-  requestSigninLink,
-  signedInDestination,
-} from "@/lib/auth/oauth";
+import { readAuthContext } from "@/lib/auth/identity";
+import { oauthUrl, signedInDestination } from "@/lib/auth/oauth";
 import { mapAuthError } from "@/lib/auth-errors";
 import { getSiteOrigin } from "@/lib/site-origin";
 import { createClient } from "@/lib/supabase/server";
@@ -86,7 +81,7 @@ export async function loginAction(
   }
 
   if (data.user) track("signed_in", { method: "password" }, data.user.id);
-  redirect(await signedInDestination(formData.get("next")));
+  redirect(signedInDestination(formData.get("next")));
 }
 
 export async function signupAction(
@@ -130,7 +125,7 @@ export async function signupAction(
 
   if (data.session) {
     track("signed_in", { method: "password" }, data.session.user.id);
-    redirect(await signedInDestination(null));
+    redirect(signedInDestination(null));
   }
 
   // No session yet, email confirmation pending. The signup form swaps to a
@@ -247,29 +242,9 @@ export async function signInWithProvider(
   _previous: AuthFormState,
   _formData: FormData,
 ): Promise<AuthFormState> {
-  const destination = await signedInDestination(next);
-  if (destination !== "/login") redirect(destination);
-  const url = await oauthUrl({ kind: "sign_in", provider, next });
+  const { user } = await readAuthContext();
+  if (user) redirect(signedInDestination(next));
+  const url = await oauthUrl(provider, next);
   if (!url) return { error: authContent.signinFailed };
   redirect(url);
-}
-
-export async function refreshXIdentity(
-  _previous: AuthFormState,
-  _formData: FormData,
-): Promise<AuthFormState> {
-  const { url, signOutFailed } = await refreshXOAuthUrl();
-  if (signOutFailed) return { error: authContent.refreshFailed };
-  if (!url) return { error: authContent.signinFailed };
-  redirect(url);
-}
-
-export async function emailSigninLink(
-  _previous: AuthFormState,
-  formData: FormData,
-): Promise<AuthFormState> {
-  const parsed = z.email().safeParse(formData.get("email"));
-  if (!parsed.success) return { error: authContent.emailInvalid };
-  const result = await requestSigninLink(parsed.data, formData.get("next"), await getSiteOrigin());
-  return { message: result.message, email: parsed.data };
 }

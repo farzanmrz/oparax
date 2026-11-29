@@ -8,12 +8,10 @@ import Link from "next/link";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { ProviderButtons } from "@/components/auth/provider-buttons";
 import { BrandHeader } from "@/components/one/brand-header";
-import { OneCard } from "@/components/one/card";
 import { liftHigh, primaryButton, Stage } from "@/components/one/stage";
 import { Spinner } from "@/components/ui/spinner";
 import { type AuthFormState, loginAction, signupAction } from "@/lib/auth/actions";
 import { authContent as copy } from "@/lib/auth/content";
-import { authFan } from "@/lib/auth-fan";
 import { cn } from "@/lib/utils";
 
 type Mode = "login" | "signup";
@@ -25,12 +23,7 @@ export const link =
   "text-t1 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring rounded-sm";
 export const primary = `${primaryButton} w-full`;
 
-/**
- * The lit page under the One header line (the mark, and the Appearance switch) with the lifted card. With `fan`, the
- * card sits at the left of Deck's composition and three sample story cards fan out at its right (lib/auth-fan.ts);
- * without it, the card stands alone in the middle.
- */
-export function AuthStage({ children, fan = false }: { children: React.ReactNode; fan?: boolean }) {
+export function AuthStage({ children }: { children: React.ReactNode }) {
   return (
     <Stage light={760}>
       <a
@@ -45,44 +38,9 @@ export function AuthStage({ children, fan = false }: { children: React.ReactNode
         tabIndex={-1}
         className="one-column relative flex flex-1 items-center py-10"
       >
-        <div
-          className={cn(
-            "mx-auto grid w-full justify-items-center",
-            fan &&
-              "max-w-[1228px] min-[1240px]:grid-cols-[420px_minmax(0,1fr)] min-[1240px]:items-center",
-          )}
-        >
-          <section className={cn(liftHigh, "relative z-20 w-full max-w-[420px] p-7")}>
-            {children}
-          </section>
-          {fan ? <Fan /> : null}
-        </div>
+        <section className={cn(liftHigh, "mx-auto w-full max-w-[420px] p-7")}>{children}</section>
       </main>
     </Stage>
-  );
-}
-
-/**
- * Deck's fan: two compact cards tilted behind a readable front card, a step back from the form (the card shadow, no
- * scrim). It starts 112px right of the form; the tilted middle card's upper left corner reaches about 8px further
- * left, so more than 80px of ground stays clear between the form and the nearest card.
- */
-function Fan() {
-  return (
-    <section
-      className="relative hidden h-[680px] w-full min-[1240px]:block"
-      aria-label={authFan.label}
-    >
-      <div className="absolute -top-6 left-[292px] w-[400px] rotate-[3deg]">
-        <OneCard story={authFan.back} compact imageHeight={150} />
-      </div>
-      <div className="absolute top-0 left-[112px] w-[400px] -rotate-[3.5deg]">
-        <OneCard story={authFan.middle} compact imageHeight={150} />
-      </div>
-      <div className="absolute top-24 left-[256px] w-[440px]">
-        <OneCard story={authFan.front} imageHeight={170} />
-      </div>
-    </section>
   );
 }
 
@@ -139,11 +97,13 @@ function Slide({ open, children }: { open: boolean; children: React.ReactNode })
 
 export function OneAuthCard({
   initial,
+  syncUrl = true,
   next,
   error,
   message,
 }: {
   initial: Mode;
+  syncUrl?: boolean;
   next?: string;
   /** The error and notice carried in the URL (auth confirm, reset and link routes). */
   error?: string;
@@ -187,7 +147,7 @@ export function OneAuthCard({
     setMode(to);
     setFlipped(true);
     // Keep the address in step with the card so a reload opens the same mode.
-    window.history.replaceState(null, "", `/${to}${window.location.search}`);
+    if (syncUrl) window.history.replaceState(null, "", `/${to}${window.location.search}`);
   }
 
   if (signup && signupState.signupComplete) {
