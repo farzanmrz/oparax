@@ -25,11 +25,8 @@ export async function PUT(request: Request, { params }: Params) {
     return NextResponse.json({ ok: false, error: "not_found" }, { status: 404 });
   }
 
+  // The new links go in first, so a failure part way leaves the bot's existing skills on.
   const admin = createAdminClient();
-  let remove = admin.from("bot_skills").delete().eq("bot_id", owned.bot.id);
-  if (ids.length > 0) remove = remove.not("skill_id", "in", `(${ids.join(",")})`);
-  const { error: deleteError } = await remove;
-  if (deleteError) throw new Error(`skills: unlink failed: ${deleteError.message}`);
   if (ids.length > 0) {
     const { error: linkError } = await admin.from("bot_skills").upsert(
       ids.map((skillId) => ({ bot_id: owned.bot.id, skill_id: skillId, user_id: owned.user.id })),
@@ -37,5 +34,9 @@ export async function PUT(request: Request, { params }: Params) {
     );
     if (linkError) throw new Error(`skills: link failed: ${linkError.message}`);
   }
+  let remove = admin.from("bot_skills").delete().eq("bot_id", owned.bot.id);
+  if (ids.length > 0) remove = remove.not("skill_id", "in", `(${ids.join(",")})`);
+  const { error: deleteError } = await remove;
+  if (deleteError) throw new Error(`skills: unlink failed: ${deleteError.message}`);
   return NextResponse.json({ ok: true, skillIds: ids });
 }
