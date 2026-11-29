@@ -197,6 +197,12 @@ describe("a due follow-up that must not be written", () => {
     expect(row.status).toBe("scheduled");
   });
 
+  test("an inbox sync that could not finish counts no try", async () => {
+    syncBotInbox.mockResolvedValue(false);
+    await processDue({});
+    expect(row.attempts).toBe(0);
+  });
+
   test("a suppressed address cancels it as a bounce", async () => {
     suppressed = true;
     await processDue({});
