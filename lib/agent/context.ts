@@ -296,12 +296,14 @@ export async function timerContext(userId: string, sessionId: string): Promise<s
       .single(),
     admin
       .from("emails")
-      .select("id, person_id, kind, status, held, to_address, subject, body, sent_at, created_at")
+      .select(
+        "id, person_id, kind, status, held, to_address, subject, body, sent_at, created_at, in_reply_to",
+      )
       .eq("id", followUp.email_id)
       .single(),
     admin
       .from("inbound_messages")
-      .select("ref, person_id, from_address, kind, received_at, text")
+      .select("id, ref, person_id, from_address, kind, received_at, text")
       .eq("person_id", followUp.person_id)
       .eq("user_id", userId)
       .order("received_at", { ascending: false }),
@@ -312,7 +314,7 @@ export async function timerContext(userId: string, sessionId: string): Promise<s
 
   return [
     "<records>",
-    ...personLines([person.data], [email.data], replies.data),
+    ...personLines(followUp.bot_id, [person.data], [email.data], replies.data),
     tag("first_email_body", { email: email.data.id }, email.data.body),
     tag("follow_up", {
       id: row.follow_up_id,
