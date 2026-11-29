@@ -58,4 +58,31 @@ describe("showing a person again", () => {
     expect(await showPerson(BOT, { ...jane, email: null })).toEqual({ ok: false, status: "saved" });
     expect(db.rows("people")[0].email).toBe("jane.doe@acme.com");
   });
+
+  test("a Save right after the refresh keeps no address the new evidence does not support", async () => {
+    await showPerson(BOT, { ...jane, email: "jane.doe@acme.com" });
+    // The owner saves the person the moment the refresh's first write lands.
+    const from = db.client.from;
+    db.client.from = ((table: string) => {
+      const builder = from(table);
+      const update = builder.update;
+      builder.update = (values: Record<string, unknown>) => {
+        const chained = update(values);
+        const then = chained.then;
+        chained.then = ((resolve, reject) =>
+          then((answer) => {
+            db.rows("people")[0].status = "saved";
+            return resolve(answer);
+          }, reject)) as typeof then;
+        return chained;
+      };
+      return builder;
+    }) as typeof db.client.from;
+    await showPerson(BOT, { ...jane, email: null });
+    expect(db.rows("people")[0]).toMatchObject({
+      status: "saved",
+      email: null,
+      email_state: "unknown",
+    });
+  });
 });

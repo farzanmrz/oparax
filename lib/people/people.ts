@@ -47,28 +47,37 @@ export async function showPerson(
     .select("id")
     .maybeSingle();
   if (data) return { ok: true, id: data.id };
-  // 23505: this bot already has the person, so only a row still shown is refreshed.
+  // 23505: this bot already has the person, so only a row still shown is refreshed. The evidence
+  // and the address it supersedes change in one conditional write, so a Save landing between
+  // two writes can never keep an address the new evidence does not support.
   if (error?.code !== "23505") fail("insert", error);
-  const { data: updated, error: updateError } = await admin
-    .from("people")
-    .update(fields)
-    .eq("bot_id", bot.id)
-    .eq("identity", identity)
-    .eq("status", "shown")
-    .select("id");
-  if (updateError) fail("update", updateError);
-  if (updated[0]) {
-    if (!person.email) {
-      const { error: dropError } = await admin
-        .from("people")
-        .update(dropped)
-        .eq("id", updated[0].id)
-        .eq("status", "shown")
-        .eq("email_source", "page");
-      if (dropError) fail("address drop", dropError);
+  const refresh = (patch: typeof fields | (typeof fields & typeof dropped)) =>
+    admin
+      .from("people")
+      .update(patch)
+      .eq("bot_id", bot.id)
+      .eq("identity", identity)
+      .eq("status", "shown");
+  let updated: { id: string }[];
+  if (person.email) {
+    const { data: rows, error: updateError } = await refresh(fields).select("id");
+    if (updateError) fail("update", updateError);
+    updated = rows;
+  } else {
+    const { data: page, error: pageError } = await refresh({ ...fields, ...dropped })
+      .eq("email_source", "page")
+      .select("id");
+    if (pageError) fail("update", pageError);
+    updated = page;
+    if (updated.length === 0) {
+      const { data: other, error: otherError } = await refresh(fields)
+        .or("email_source.is.null,email_source.neq.page")
+        .select("id");
+      if (otherError) fail("update", otherError);
+      updated = other;
     }
-    return { ok: true, id: updated[0].id };
   }
+  if (updated[0]) return { ok: true, id: updated[0].id };
   const { data: kept, error: keptError } = await admin
     .from("people")
     .select("status")
