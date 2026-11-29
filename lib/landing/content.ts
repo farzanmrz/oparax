@@ -82,6 +82,54 @@ export const landingContent = {
       ],
     },
   },
+  shell: {
+    rail: "Bots and settings",
+    openRail: "Open bots",
+    bots: "Bots",
+    newBot: "New bot",
+    creating: "Creating a bot",
+    // shared.md section 5, code botLimit.
+    botLimit: "All 3 bot places are in use. Deleting a bot frees one.",
+    createFailed: "The bot could not be created. Try again.",
+    waiting: "Waiting for your OK",
+    connectApps: "Connect apps",
+    skills: "Skills",
+    vault: "Vault",
+    settings: "Settings",
+    empty: {
+      title: "No bots yet",
+      description:
+        "A bot takes one target, finds the right person, drafts the first email and asks you before anything is sent.",
+    },
+  },
+  settings: {
+    title: "Settings",
+    description: "What every bot knows about your business, and how Oparax looks.",
+    memoryLegend: "Your business",
+    fields: {
+      sells: {
+        label: "What you sell",
+        placeholder: "Leather swatches and finishes for footwear brands.",
+      },
+      buyers: {
+        label: "Who buys it",
+        placeholder: "Materials buyers at footwear brands in the UK.",
+      },
+      proof: { label: "Proof", placeholder: "Brands you supply, results, certifications." },
+      voice: { label: "Your voice", placeholder: "Short, direct, no hype." },
+    },
+    appearance: "Appearance",
+    light: "Light",
+    dark: "Dark",
+    save: "Save",
+    saving: "Saving",
+    saved: "Saved",
+    // shared.md section 5, code stale.
+    stale: "This changed in another tab. Here is the latest version.",
+    invalid:
+      "Remove anything that looks like a key or password, and keep each field within its limit.",
+    failed: "Could not save. Try again.",
+  },
   footer: {
     label: "Legal and contact",
     links: [

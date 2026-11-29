@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import type { createClient } from "@/lib/supabase/server";
 
 type ServerClient = Awaited<ReturnType<typeof createClient>>;
@@ -12,8 +13,9 @@ export type RosterBot = {
   waiting: boolean;
 };
 
-/** The rail's rows, through the caller's RLS-scoped client, oldest first. */
-export async function listBots(supabase: ServerClient): Promise<RosterBot[]> {
+/** The rail's rows, through the caller's RLS-scoped client, oldest first. Cached per request, so
+ * the layout's rail and the /bots page share one read. */
+export const listBots = cache(async (supabase: ServerClient): Promise<RosterBot[]> => {
   const [bots, emails] = await Promise.all([
     supabase
       .from("bots")
@@ -40,4 +42,4 @@ export async function listBots(supabase: ServerClient): Promise<RosterBot[]> {
       (Array.isArray(bot.open_interactions) && bot.open_interactions.length > 0) ||
       waitingOnEmail.has(bot.id),
   }));
-}
+});
