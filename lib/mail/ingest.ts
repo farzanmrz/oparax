@@ -193,7 +193,40 @@ export async function ingestBounce(bounce: Bounce): Promise<void> {
 }
 
 /**
- * S18: lists the bot's received mail since the newest stored message, reads each new one in full
+ * The claim of the oldest first email whose follow-up still waits. A reply to it that the webhook
+ * missed may be older than the newest stored message, and must still be found before it goes.
+ */
+async function waitingSince(bot: Bot): Promise<string | null> {
+  const admin = createAdminClient();
+  const { data: waiting, error } = await admin
+    .from("follow_ups")
+    .select("email_id")
+    .eq("bot_id", bot.id)
+    .in("status", ["scheduled", "drafted"]);
+  if (error) fail("waiting follow-ups read", error);
+  if (waiting.length === 0) return null;
+  const { data: first, error: firstError } = await admin
+    .from("emails")
+    .select("claimed_at")
+    .eq("bot_id", bot.id)
+    .in(
+      "id",
+      waiting.map((row) => row.email_id),
+    )
+    .not("claimed_at", "is", null)
+    .order("claimed_at", { ascending: true })
+    .limit(1);
+  if (firstError) fail("waiting first email read", firstError);
+  return first[0]?.claimed_at ?? null;
+}
+
+function earliest(a: string, b: string | null): string {
+  return b !== null && Date.parse(b) < Date.parse(a) ? b : a;
+}
+
+/**
+ * S18: lists the bot's received mail since the newest stored message (or since the oldest first
+ * email whose follow-up still waits, when that is earlier), reads each new one in full
  * and feeds it to the same ingest as the webhook. False when the listing could not finish.
  */
 export async function syncBotInbox(bot: Bot): Promise<boolean> {
@@ -207,7 +240,7 @@ export async function syncBotInbox(bot: Bot): Promise<boolean> {
     .order("received_at", { ascending: false })
     .limit(1);
   if (error) fail("newest read", error);
-  const after = newest[0]?.received_at ?? bot.created_at;
+  const after = earliest(newest[0]?.received_at ?? bot.created_at, await waitingSince(bot));
 
   // The listing comes newest first. It is read whole before anything is stored, and the new mail is
   // stored oldest first, so a sync that stops part way never stores a message newer than one it

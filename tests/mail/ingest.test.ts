@@ -248,4 +248,33 @@ describe("the inbox sync", () => {
         .sort(),
     ).toEqual(["m1", "m2", "m3"]);
   });
+
+  test("an older missed reply is picked up when a newer message is already stored", async () => {
+    serve();
+    getMessage.mockImplementation(async (_inbox: string, id: string) => ({
+      ok: true,
+      value: message({ ...mailbox.find((m) => m.message_id === id), from: "jane@acme.com" }),
+    }));
+    db.on("sb_ingest_message", (args) => {
+      stored().push({ id: args.p_id, bot_id: BOT, received_at: args.p_received_at });
+      return "inserted";
+    });
+    // m3 came by webhook; m1, a reply to the first email, was missed.
+    stored().push({ id: "m3", bot_id: BOT, received_at: "2026-11-29T10:00:00Z" });
+    Object.assign(db.find("emails", "e-1") ?? {}, { claimed_at: "2026-11-29T07:00:00Z" });
+    db.rows("follow_ups").push({ id: "fu-1", bot_id: BOT, email_id: "e-1", status: "scheduled" });
+    expect(await syncBotInbox(readyBot)).toBe(true);
+    expect(
+      stored()
+        .map((row) => row.id)
+        .sort(),
+    ).toEqual(["m1", "m2", "m3"]);
+  });
+
+  test("with no follow-up waiting the sync starts after the newest stored message", async () => {
+    serve();
+    stored().push({ id: "m3", bot_id: BOT, received_at: "2026-11-29T10:00:00Z" });
+    expect(await syncBotInbox(readyBot)).toBe(true);
+    expect(listMessages.mock.calls[0][1]).toMatchObject({ after: "2026-11-29T10:00:00Z" });
+  });
 });
