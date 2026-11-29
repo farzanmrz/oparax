@@ -1,6 +1,7 @@
 import "server-only";
 
 import { INBOX_STALE_SECONDS } from "@/lib/limits";
+import { finishDeletion } from "@/lib/mail/delete-bot";
 import { settleCreating } from "@/lib/mail/inbox";
 import { syncBotInbox } from "@/lib/mail/ingest";
 import { settleBot } from "@/lib/mail/send";
@@ -23,10 +24,14 @@ async function each(bots: Bot[], stage: string, work: (bot: Bot) => Promise<unkn
 
 /**
  * The mail work of the job (every account) and of the open hook (one account): new replies,
- * unconfirmed sends, held drafts of trusted bots, and inboxes whose creation never answered.
+ * unconfirmed sends, held drafts of trusted bots, inboxes whose creation never answered, and
+ * deletions waiting for AgentMail to remove the inbox.
  */
 export async function runMail(userId?: string): Promise<void> {
-  let query = createAdminClient().from("bots").select("*").in("inbox_state", ["ready", "creating"]);
+  let query = createAdminClient()
+    .from("bots")
+    .select("*")
+    .in("inbox_state", ["ready", "creating", "deleting"]);
   if (userId) query = query.eq("user_id", userId);
   const { data: bots, error } = await query;
   if (error) throw new Error(`mail job: bot read failed: ${error.message}`);
@@ -36,9 +41,15 @@ export async function runMail(userId?: string): Promise<void> {
   const creating = bots.filter(
     (bot) =>
       bot.inbox_state === "creating" &&
+      !bot.deleting_at &&
       (!bot.inbox_claimed_at || Date.parse(bot.inbox_claimed_at) < staleBefore),
   );
   await each(ready, "sync", syncBotInbox);
   await each(ready, "settle", settleBot);
   await each(creating, "creating", settleCreating);
+  await each(
+    bots.filter((bot) => bot.deleting_at),
+    "delete",
+    finishDeletion,
+  );
 }
