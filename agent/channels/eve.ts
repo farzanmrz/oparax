@@ -4,6 +4,7 @@ import { type EveAuthFn, eveChannel } from "eve/channels/eve";
 import { deliveries, interaction, openInteractions, reply } from "eve/events";
 import { principalOf } from "@/lib/agent/ctx";
 import { verifyTicket } from "@/lib/agent/ticket";
+import { createOperationOf, ticketAdmits } from "@/lib/agent/ticket-auth";
 import { track } from "@/lib/analytics/events";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { overCap } from "@/lib/usage/ledger";
@@ -11,49 +12,23 @@ import { overCap } from "@/lib/usage/ledger";
 /** The earlier conversation a replacement session imports; older turns stay in the database. */
 const HISTORY_LIMIT = 200;
 
-/** The route below Eve's mount, whatever prefix the host serves it under. */
-function eveRoute(request: Request): string {
-  const path = new URL(request.url).pathname;
-  const at = path.indexOf("/eve/v1/");
-  return at >= 0 ? path.slice(at + "/eve/v1".length) : path;
-}
-
-async function createsOperation(request: Request, operationId: string): Promise<boolean> {
-  // A clone, so Eve can still read the body after this check.
-  const body: unknown = await request
-    .clone()
-    .json()
-    .catch(() => null);
-  return (
-    typeof body === "object" &&
-    body !== null &&
-    Object.keys(body).length === 1 &&
-    "operationId" in body &&
-    body.operationId === operationId
-  );
-}
-
 /** Admits a signed ticket for exactly the request it was minted for (shared.md S6). */
 const ticketAuth: EveAuthFn = async (request) => {
   const claims = verifyTicket(extractBearerToken(request.headers.get("authorization")));
   if (!claims) return null;
-  const route = eveRoute(request);
-  const session = claims.sessionId ? `/session/${encodeURIComponent(claims.sessionId)}` : null;
-  let allowed = false;
-  if (claims.scope === "create") {
-    allowed =
-      request.method === "POST" &&
-      route === "/session" &&
-      !!claims.operationId &&
-      (await createsOperation(request, claims.operationId));
-  } else if (claims.scope === "session" && session) {
-    allowed =
-      (request.method === "GET" && route === `${session}/stream`) ||
-      (request.method === "POST" && route === session);
-  } else if (claims.scope === "end" && session) {
-    allowed = request.method === "POST" && route === `${session}/end`;
+  // Only a create ticket needs the body; a clone, so Eve can still read it after this check.
+  const operationId =
+    claims.scope === "create"
+      ? createOperationOf(
+          await request
+            .clone()
+            .json()
+            .catch(() => null),
+        )
+      : null;
+  if (!ticketAdmits(claims, request.method, new URL(request.url).pathname, operationId)) {
+    return null;
   }
-  if (!allowed) return null;
   const attributes: Record<string, string> = { mode: claims.mode };
   if (claims.botId) attributes.botId = claims.botId;
   return { authenticator: "oparax", principalType: "user", principalId: claims.uid, attributes };

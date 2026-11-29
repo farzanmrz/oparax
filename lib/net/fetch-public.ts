@@ -54,7 +54,7 @@ for (const [network, prefix] of [
   blocked.addSubnet(network, prefix, "ipv6");
 }
 
-function isPublic(address: string): boolean {
+export function isPublic(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return !blocked.check(address, "ipv4");
   if (family !== 6) return false;
@@ -67,7 +67,7 @@ function isPublic(address: string): boolean {
 class BlockedAddress extends Error {}
 
 /** The socket's own lookup: refuses the connection unless every resolved address is public. */
-function checkedLookup(
+export function checkedLookup(
   hostname: string,
   options: LookupOptions,
   callback: (
@@ -90,7 +90,7 @@ function checkedLookup(
   });
 }
 
-function parseTarget(raw: string): URL | null {
+export function parseTarget(raw: string): URL | null {
   let url: URL;
   try {
     url = new URL(raw);
@@ -202,7 +202,7 @@ function hop(url: URL, maxBytes: number, signal: AbortSignal): Promise<Hop> {
 }
 
 /** The page's readable text. jsdom runs no scripts and loads no resources unless asked to. */
-function readable(html: string, url: string): { title: string; text: string } {
+export function readable(html: string, url: string): { title: string; text: string } {
   const dom = new JSDOM(html, { url });
   const document = dom.window.document;
   const article = new Readability(document).parse();

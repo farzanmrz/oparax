@@ -156,39 +156,59 @@ async function followUpStillDue(email: Email): Promise<boolean> {
   return (count ?? 0) === 0;
 }
 
+/** The message AgentMail is given for `email`: the approved subject and body, nothing added. */
+export function outgoingMessage(email: Email): {
+  to: string;
+  subject: string;
+  text: string;
+  headers: Record<string, string>;
+} {
+  return {
+    to: email.to_address,
+    subject: email.subject,
+    text: email.body,
+    headers: { [ATTEMPT_HEADER]: email.attempt ?? "" },
+  };
+}
+
 /** One call to AgentMail: the reply call when the email answers a message, else a new email. */
 function deliver(bot: Bot, email: Email): Promise<Mail<Sent>> {
   const attempt = email.attempt ?? "";
-  const headers = { [ATTEMPT_HEADER]: attempt };
   const inbox = bot.inbox_id ?? "";
-  // The subject and body go out exactly as approved: nothing is added to either.
+  const { subject, ...reply } = outgoingMessage(email);
   return email.in_reply_to
-    ? replyToMessage(
-        inbox,
-        email.in_reply_to,
-        { to: email.to_address, text: email.body, headers },
-        attempt,
-      )
-    : sendMessage(
-        inbox,
-        { to: email.to_address, subject: email.subject, text: email.body, headers },
-        attempt,
-      );
+    ? replyToMessage(inbox, email.in_reply_to, reply, attempt)
+    : sendMessage(inbox, { ...reply, subject }, attempt);
+}
+
+/** What AgentMail's answer to a send makes of the email. */
+export type SendOutcome =
+  | { next: "sent"; sent: Sent }
+  // AgentMail's daily send limit: the draft waits for tomorrow instead of failing.
+  | { next: "held" }
+  | { next: "failed" }
+  | { next: "unconfirmed" };
+
+export function sendOutcome(answer: Mail<Sent>): SendOutcome {
+  if (answer.ok) return { next: "sent", sent: answer.value };
+  if (answer.kind === "rate_limited" || answer.code === "limit_exceeded") return { next: "held" };
+  if (answer.kind === "definite") return { next: "failed" };
+  return { next: "unconfirmed" };
 }
 
 /** Stores AgentMail's answer to a send of `email` (status `sending` or `unconfirmed`). */
 async function record(email: Email, answer: Mail<Sent>, by: "owner" | "bot"): Promise<SendResult> {
-  if (answer.ok) {
-    await finish(email, answer.value);
+  const outcome = sendOutcome(answer);
+  if (outcome.next === "sent") {
+    await finish(email, outcome.sent);
     track("email_sent", { kind: kindOf(email), by }, email.user_id);
     return { ok: true };
   }
-  // AgentMail's daily send limit: the draft waits for tomorrow instead of failing.
-  if (answer.kind === "rate_limited" || answer.code === "limit_exceeded") {
+  if (outcome.next === "held") {
     await settle(email, { status: "draft", held: "mail_cap" }, ["sending", "unconfirmed"]);
     return { ok: false, error: "mailCapReached" };
   }
-  if (answer.kind === "definite") {
+  if (outcome.next === "failed") {
     await settle(email, { status: "failed", error: "notSent" }, ["sending", "unconfirmed"]);
     track("email_failed", {}, email.user_id);
     return { ok: false, error: "notSent" };

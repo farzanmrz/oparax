@@ -1,7 +1,8 @@
 import { defineInstrumentation } from "eve/instrumentation";
-import { MODEL_ID, MODEL_PRICES, SEARCH_USD } from "@/lib/limits";
+import { MODEL_ID, SEARCH_USD } from "@/lib/limits";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { recordUsage } from "@/lib/usage/ledger";
+import { estimateModelUsd } from "@/lib/usage/price";
 
 type Owner = { userId: string; botId: string | null };
 
@@ -29,19 +30,6 @@ function gatewayField(metadata: Readonly<Record<string, unknown>> | undefined, k
   return (gateway as Record<string, unknown>)[key];
 }
 
-/** cogs.md section 1 prices, at the tier the call's context size falls in. */
-function estimate(usage: { inputTokens?: number; outputTokens?: number; cacheRead?: number }) {
-  const input = usage.inputTokens ?? 0;
-  const cached = Math.min(usage.cacheRead ?? 0, input);
-  const tier = input > MODEL_PRICES.tierTokens ? MODEL_PRICES.high : MODEL_PRICES.low;
-  return (
-    ((input - cached) * tier.input +
-      cached * tier.cachedRead +
-      (usage.outputTokens ?? 0) * tier.output) /
-    1e6
-  );
-}
-
 export default defineInstrumentation({
   events: {
     async "model.call.settled"(event) {
@@ -60,7 +48,7 @@ export default defineInstrumentation({
         kind: "model",
         usd: fromGateway
           ? reported
-          : estimate({
+          : estimateModelUsd({
               inputTokens: usage.inputTokens,
               outputTokens: usage.outputTokens,
               cacheRead: usage.inputTokenDetails?.cacheReadTokens,
