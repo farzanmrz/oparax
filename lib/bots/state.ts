@@ -1,7 +1,7 @@
 import "server-only";
 
 import { runtimeKey } from "@/lib/agent/ticket";
-import { FIRST_EMAILS_PER_BOT_PER_DAY, MAX_BOTS_TOTAL } from "@/lib/limits";
+import { FIRST_EMAILS_PER_BOT_PER_DAY, MAX_BOTS_TOTAL, STATE_ROWS } from "@/lib/limits";
 import type { OwnedBot } from "@/lib/owner";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/lib/supabase/database.types";
@@ -110,6 +110,13 @@ function startOfUtcDay(): string {
   ).toISOString();
 }
 
+const EMAIL_COLUMNS =
+  "id, person_id, kind, origin, to_address, subject, body, version, status, held, error, sent_at, created_at";
+
+function oldestFirst<T>(rows: T[], at: (row: T) => string): T[] {
+  return [...rows].sort((a, b) => Date.parse(at(a)) - Date.parse(at(b)));
+}
+
 /**
  * Owner-readable tables through the caller's RLS client; server-only tables through the admin
  * client filtered by the proven user and bot.
@@ -124,6 +131,7 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
     computer,
     people,
     emails,
+    openEmails,
     replies,
     followUps,
     session,
@@ -145,20 +153,27 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
       .select("id, name, role, company, evidence, status, email_state, lookup_state")
       .eq("bot_id", bot.id)
       .order("created_at"),
+    // The newest emails and messages, so a long-used bot's new drafts and replies always load; the
+    // emails still waiting on someone load whatever their age.
     supabase
       .from("emails")
-      .select(
-        "id, person_id, kind, origin, to_address, subject, body, version, status, held, error, sent_at",
-      )
+      .select(EMAIL_COLUMNS)
       .eq("bot_id", bot.id)
       .neq("status", "discarded")
-      .order("created_at"),
+      .order("created_at", { ascending: false })
+      .limit(STATE_ROWS),
+    supabase
+      .from("emails")
+      .select(EMAIL_COLUMNS)
+      .eq("bot_id", bot.id)
+      .in("status", ["draft", "failed", "unconfirmed"]),
     admin
       .from("inbound_messages")
       .select("ref, person_id, from_address, subject, text, kind, received_at, seen_at")
       .eq("bot_id", bot.id)
       .eq("user_id", user.id)
-      .order("received_at"),
+      .order("received_at", { ascending: false })
+      .limit(STATE_ROWS),
     supabase
       .from("follow_ups")
       .select("id, email_id, due_at, status, cancel_reason")
@@ -188,6 +203,7 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
     computer,
     people,
     emails,
+    openEmails,
     replies,
     followUps,
     session,
@@ -256,7 +272,12 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
       emailState: person.email_state,
       lookupState: person.lookup_state,
     })),
-    emails: (emails.data ?? []).map((email) => ({
+    emails: oldestFirst(
+      [...(emails.data ?? []), ...(openEmails.data ?? [])].filter(
+        (email, index, all) => all.findIndex((other) => other.id === email.id) === index,
+      ),
+      (email) => email.created_at,
+    ).map((email) => ({
       id: email.id,
       personId: email.person_id,
       kind: email.kind,
@@ -270,7 +291,7 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
       error: email.error,
       sentAt: email.sent_at,
     })),
-    replies: (replies.data ?? []).map((reply) => ({
+    replies: oldestFirst(replies.data ?? [], (reply) => reply.received_at).map((reply) => ({
       ref: reply.ref,
       personId: reply.person_id,
       from: reply.from_address,

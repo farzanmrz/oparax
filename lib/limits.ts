@@ -44,6 +44,11 @@ export const IDLE_POLL_SECONDS = 30;
 export const LOOKUP_STALE_SECONDS = 900;
 /** Assistant's default: an older reply the bot already answered is shown cut to this many characters. */
 export const ANSWERED_REPLY_CHARS = 300;
+/**
+ * Assistant's default: the newest emails and the newest received messages a bot's chat loads (the
+ * API answers at most 1000 rows; drafts, failed and unconfirmed emails always load beside these).
+ */
+export const STATE_ROWS = 300;
 /** Assistant's default: after this a `creating` inbox is looked up, not re-created. */
 export const INBOX_STALE_SECONDS = 120;
 /** Assistant's default. */
