@@ -294,6 +294,19 @@ describe("the daily cap on a computer already paid for", () => {
     });
   });
 
+  test("over the cap, a capOnlySpend caller whose ready machine just stopped cannot resume it", async () => {
+    const vm = runningVm(10);
+    overCap.mockResolvedValue(true);
+    // Live on entry; stopped by the moment of the resume, though the row still reads ready.
+    get.mockReset().mockResolvedValueOnce(vm).mockRejectedValue(new Error("stopped"));
+    expect(await reachComputer({ id: BOT, user_id: USER }, { capOnlySpend: true })).toEqual({
+      ok: false,
+      error: "capReached",
+    });
+    expect(getOrCreate).not.toHaveBeenCalled();
+    expect(db.rpc.mock.calls.map(([name]) => name)).not.toContain("sb_claim_run");
+  });
+
   test("over the cap, capOnlySpend still refuses to start a sleeping computer", async () => {
     overCap.mockResolvedValue(true);
     expect(await reachComputer({ id: BOT, user_id: USER }, { capOnlySpend: true })).toEqual({
@@ -305,8 +318,9 @@ describe("the daily cap on a computer already paid for", () => {
 
   test("a start that crossed the cap buys no extension and says so", async () => {
     runningVm(2);
-    // Under the cap on entry, over it by the time the extension would be bought.
-    overCap.mockResolvedValueOnce(false).mockResolvedValue(true);
+    // Under the cap on entry and at the recheck before the resume, over it by the time the
+    // extension would be bought.
+    overCap.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
     expect(await reachComputer({ id: BOT, user_id: USER })).toMatchObject({
       ok: true,
       extended: false,

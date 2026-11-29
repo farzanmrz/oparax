@@ -238,6 +238,10 @@ export async function reachComputer(bot: BotRef, options: ReachOptions = {}): Pr
       if (await capRefuses(bot, options)) return { ok: false, error: "capReached" };
       starting = !wasRunning;
       if (starting) await writeRow(bot, { status: "starting" });
+    } else if (await capRefuses(bot, options)) {
+      // The row read ready, but the machine may have stopped since: getOrCreate would resume it, so
+      // the live machine and the cap are checked again here too.
+      return { ok: false, error: "capReached" };
     }
     vm = await Sandbox.getOrCreate({
       name: computerName(bot.id),
