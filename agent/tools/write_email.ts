@@ -268,7 +268,20 @@ const writeEmail = defineTool({
         .select("id");
       if (error) fail("follow-up link", error);
       if (data.length === 0) {
-        await admin.from("emails").update({ status: "discarded" }).eq("id", emailId);
+        // An overlapping write may have linked this same email first, and may be sending it.
+        const { data: linked, error: linkedError } = await admin
+          .from("follow_ups")
+          .select("id")
+          .eq("follow_up_email_id", emailId)
+          .maybeSingle();
+        if (linkedError) fail("follow-up link read", linkedError);
+        if (linked) return "Nothing was written: this follow-up already exists. Stop.";
+        const { error: discardError } = await admin
+          .from("emails")
+          .update({ status: "discarded" })
+          .eq("id", emailId)
+          .eq("status", "draft");
+        if (discardError) fail("stray follow-up discard", discardError);
         return "Nothing was written: this follow-up is no longer due. Stop.";
       }
     }

@@ -357,6 +357,38 @@ describe("a timer session", () => {
     expect(db.find("follow_ups", FOLLOW_UP)?.status).toBe("scheduled");
   });
 
+  test("two overlapping writes: the winner's follow-up is never discarded", async () => {
+    setup("ask");
+    // Write A has inserted its draft and is about to link it; write B overlaps it.
+    await write("timer", followUp);
+    const [winner] = newEmails();
+    Object.assign(db.find("follow_ups", FOLLOW_UP) ?? {}, {
+      status: "scheduled",
+      follow_up_email_id: null,
+    });
+    // A links its draft (and may be sending it) just before B's own link update lands.
+    const from = db.client.from;
+    db.client.from = (table: string) => {
+      const builder = from(table);
+      if (table !== "follow_ups") return builder;
+      const update = builder.update;
+      builder.update = (values: Row) => {
+        Object.assign(db.find("follow_ups", FOLLOW_UP) ?? {}, {
+          status: "drafted",
+          follow_up_email_id: winner.id,
+        });
+        return update(values);
+      };
+      return builder;
+    };
+    expect(String(await write("timer", { ...followUp, body: "B's try" }))).toMatch(
+      /already exists/,
+    );
+    db.client.from = from;
+    expect(db.find("emails", winner.id)?.status).toBe("draft");
+    expect(newEmails()).toHaveLength(1);
+  });
+
   test("a follow-up stranded between its two writes is linked on the next try", async () => {
     setup("ask");
     db.fail("follow_ups", "update");
