@@ -5,3 +5,9 @@
 .send-draft>form button,.send-draft-senders button,.send-draft-handoff button{justify-self:start}
 .send-draft p,.send-draft-to{margin:.5rem 0;font-size:.86rem}
 .send-draft-receipt,.send-draft-sample{font-size:.84rem;overflow-wrap:anywhere;color:var(--positive)}
+.prospect-outreach{margin-block:.6rem}
+.saved-person+.saved-person{border-top:1px solid var(--line)}
+.saved-person>.prospect-outreach{padding-inline:.85rem;margin-top:0}
+.prospect-outreach>.controls{justify-content:flex-start;flex-wrap:wrap}
+.prospect-outreach>.controls>button{font-size:.85rem}
+.send-draft-preview>p{white-space:pre-wrap;user-select:text}

@@ -31,7 +31,7 @@ function bindBrief(text,email){
 function Arrow(){return <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>;}
 
 export default function AgentEntry({busy,ready,sent,notice,auth,login,logout,initialPage,signInRoute,pendingLink,confirmLink,requestNewLink,retryWorkspace}){
-  const direct=['Prospects','Research','Business memory','Skills & connections'].includes(initialPage);
+  const direct=['Prospects','Research','Business memory','Skills & connections','Billing'].includes(initialPage);
   const [step,setStep]=useState(direct?'signin':'brief');
   useEffect(()=>{if(direct)setStep('signin')},[direct]);
   const [brief,setBrief]=useState('');
@@ -64,7 +64,7 @@ export default function AgentEntry({busy,ready,sent,notice,auth,login,logout,ini
     <section className="ae-stage">
       {!ready?<div className="ae-card ae-auth" role="status"><h1>Opening Oparax…</h1></div>:signin?<div className="ae-card ae-auth">
         <span className="ae-caption">OPARAX SALES BOTS</span>
-        <h1>{pendingLink?'Confirm sign-in.':delivered?'Check your email.':auth?'Opening your workspace…':initialPage==='Prospects'?'Open your prospects.':'Open your workspace.'}</h1>
+        <h1>{pendingLink?'Confirm sign-in.':delivered?'Check your email.':auth?'Opening your workspace…':initialPage==='Prospects'?'Open your prospects.':initialPage==='Billing'?'Open workspace billing.':'Open your workspace.'}</h1>
         {pendingLink?<div className="ae-form">
           <p className="ae-desc">Continue to sign in to Oparax with this email link.</p>
           {notice}

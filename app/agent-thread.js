@@ -7,6 +7,7 @@ import {chatStatus,conversationRows} from './eve-result.mjs';
 import {ResearchOutcome,researchCeiling,verifiedCount} from './research-outcome';
 import AgentComputer from './agent-computer';
 import SendDraft from './send-draft';
+import ProspectOutreach from './prospect-outreach';
 import {MailboxResearch,RocketReachSource,SourcePicker,sourceName} from './search-sources';
 import {selectedSearchSources} from '../lib/search-source.mjs';
 import {prospectSources} from '../lib/provenance.mjs';
@@ -119,7 +120,6 @@ export default function AgentThread({agent,messages,leads,isDemo,busy,notice,onS
     }
   },[sourcePending]);
   useEffect(()=>{if(initialDraft)setValue(initialDraft)},[initialDraft]);
-  const selectedPerson=leads.find(p=>p.id===personId);
   function fill(text){setValue(text);field.current?.focus()}
   async function send(input,selected){
     const message=String(input??value).trim();if(!message||sending.current||busy)return;
@@ -175,8 +175,18 @@ export default function AgentThread({agent,messages,leads,isDemo,busy,notice,onS
         {(agent?.error||failed)&&<div className="thread-error" role="alert"><strong>Research interrupted</strong><p>{agent?.error||run?.summary||'The run stopped before reaching its goal.'}</p></div>}
         {isDemo&&run?.sampleSteps&&<details className="thread-activity" open><summary>Sample research activity</summary><ol>{run.sampleSteps.map(step=><li key={step}>{step}</li>)}</ol></details>}
         {agent&&!isDemo&&<ProspectReview key={agent.id} agent={agent} busy={busy} onAction={onAction}/>}
-        {!!leads.length&&<section className="thread-results"><div className="row"><h2>{isDemo?'Sample prospects':'Saved prospects'}</h2><button onClick={onShowProspects}>View all {leads.length} →</button></div><div className="thread-people">{leads.slice(0,3).map(lead=><button className="thread-person" key={lead.id} aria-expanded={personId===lead.id} onClick={()=>setPersonId(personId===lead.id?null:lead.id)}><span className="person-monogram" aria-hidden="true">{initials(lead.person)}</span><span><strong>{lead.person}</strong><small>{[lead.role,lead.company].filter(Boolean).join(' · ')}</small></span></button>)}</div>{selectedPerson&&<div className="thread-person-detail"><strong>{selectedPerson.person}</strong><Provenance lead={selectedPerson} agentId={agent.id}/><p>{selectedPerson.evidence||selectedPerson.fit}</p><div className="thread-person-links">{linkedinProfileUrl(selectedPerson.linkedinUrl)&&<a className="profile-link" href={linkedinProfileUrl(selectedPerson.linkedinUrl)} target="_blank" rel="noreferrer">Open personal LinkedIn profile ↗</a>}{safeSource(selectedPerson.companyVerification?.source)&&<a href={safeSource(selectedPerson.companyVerification.source)} target="_blank" rel="noreferrer">Employer evidence ↗</a>}{safeSource(selectedPerson.source)&&<a href={safeSource(selectedPerson.source)} target="_blank" rel="noreferrer">Role source ↗</a>}</div>
-        <button disabled={busy||!!pending} onClick={()=>send('Draft a LinkedIn introduction for '+selectedPerson.person+'.')}>Draft an introduction for {selectedPerson.person}</button>{selectedPerson.linkedin&&<details><summary>Review LinkedIn draft</summary><p>{selectedPerson.linkedin}</p><SendDraft agent={agent} lead={selectedPerson} draft={null} channel="linkedin" workspace={workspace} getToken={getToken} onRefresh={onRefresh} onOpen={onOpen} onFindEmail={onFindEmail} preview={isDemo}/></details>}</div>}</section>}
+        {!!leads.length&&<section className="thread-results"><div className="row"><h2>{isDemo?'Sample prospects':'Saved prospects'}</h2><button onClick={onShowProspects}>View all {leads.length} →</button></div>
+          <div className="thread-people">{leads.slice(0,3).map(lead=><article className="saved-person" key={lead.id}>
+            <button type="button" className="thread-person" aria-expanded={personId===lead.id} onClick={()=>setPersonId(personId===lead.id?null:lead.id)}>
+              <span className="person-monogram" aria-hidden="true">{initials(lead.person)}</span><span><strong>{lead.person}</strong><small>{[lead.role,lead.company].filter(Boolean).join(' · ')}</small></span>
+            </button>
+            {personId===lead.id&&<div className="thread-person-detail"><Provenance lead={lead} agentId={agent.id}/><p>{lead.evidence||lead.fit}</p>
+              <div className="thread-person-links">{linkedinProfileUrl(lead.linkedinUrl)&&<a className="profile-link" href={linkedinProfileUrl(lead.linkedinUrl)} target="_blank" rel="noreferrer">Open personal LinkedIn profile ↗</a>}
+                {safeSource(lead.companyVerification?.source)&&<a href={safeSource(lead.companyVerification.source)} target="_blank" rel="noreferrer">Employer evidence ↗</a>}
+                {safeSource(lead.source)&&<a href={safeSource(lead.source)} target="_blank" rel="noreferrer">Role source ↗</a>}</div></div>}
+            <ProspectOutreach agent={agent} lead={lead} workspace={workspace} busy={busy||!!pending} getToken={getToken} onRefresh={onRefresh}
+              onAction={onAction} onOpen={onOpen} onFindEmail={onFindEmail} onConversation={()=>field.current?.focus()} preview={isDemo}/>
+          </article>)}</div></section>}
         {agent&&!isDemo&&hasDiscovery&&<div className="thread-activity"><button aria-controls="thread-activity-panel" aria-expanded={activity} onClick={()=>setActivity(!activity)}>{activity?'Hide research activity':'View research activity'}</button>{activity&&<div id="thread-activity-panel"><ResearchFeed agent={agent} active={discoveryWorking} getToken={getToken}/></div>}</div>}
         {notice}
       </div>

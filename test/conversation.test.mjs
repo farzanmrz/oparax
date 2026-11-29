@@ -239,3 +239,28 @@ test('asking what happens with a different source leaves current research in pla
   assert.equal(w.data.bots[0].searchSource,'web');
   assert.equal(w.data.messages.at(-1).content,plan.answer);
 });
+
+test('outreach buttons draft for the selected saved person and channel without planning, sending or scheduling',async()=>{
+  let draftCalls=0;
+  const w=workspace('button-target',()=>assert.fail('Card selection should bypass model routing'),async({prospect,channel})=>{
+    draftCalls++;assert.equal(prospect.id,'selected');assert.equal(channel,'email');
+    return {subject:'Footwear sourcing',body:'Which footwear categories do you buy for?'};
+  });
+  w.services.sendOutreach=()=>assert.fail('Preparing a draft cannot send a message');
+  await w.services.edit(d=>{
+    d.bots.push({id:'first',name:'First bot',brief:'Research sources',active:false,autoEmail:false},{id:'other',name:'Other bot'});
+    d.leads.push(saved('same-name','first'),saved('selected','first'),saved('wrong-bot','other'));
+    d.leads.forEach(p=>{p.status='research';p.email='';});
+  });
+  const input={id:'first',message:'Draft an email for Example Person at Barbour for review.',requestId:'card-draft-1',draftTarget:{prospectId:'selected',channel:'email'}};
+  await Promise.all([w.send(input),w.send(input)]);await w.send(input);
+  assert.equal(w.data.leads[1].reviewDrafts.length,1);
+  assert.equal(w.data.leads[1].status,'research');assert.equal(w.data.bots[0].active,false);
+  assert.equal(w.data.leads[0].reviewDrafts,undefined);
+  assert.equal(w.data.messages.at(-1).details.prospectId,'selected');
+  await assert.rejects(w.send({...input,draftTarget:{prospectId:'same-name',channel:'email'}}),{status:409});
+  await assert.rejects(w.send({...input,requestId:'wrong-bot-attempt',draftTarget:{prospectId:'wrong-bot',channel:'linkedin'}}),{status:409});
+  await w.services.edit(d=>{d.leads[1].status='stopped';});
+  await assert.rejects(w.send({...input,requestId:'stopped-attempt'}),{status:409});
+  assert.equal(draftCalls,1);
+});

@@ -188,3 +188,70 @@ for(const mode of ['generate','stream']){
     }
   });
 }
+
+test('Eve meters each provider attempt once and keeps failure details out of usage records',async()=>{
+  const records=[];
+  const onUsage=(value,outcome='response')=>records.push({value,outcome});
+  const secret='sensitive-authorization-contents';
+  const providerError=Object.assign(new Error(secret),{generationId:'gen_rejected123',headers:{authorization:secret}});
+  const mw=actionMiddleware({getReceipt:read,onUsage,fail:async()=>noActionMessage});
+  await mw.wrapGenerate({doGenerate:async()=>{throw providerError;}});
+  await collect((await mw.wrapStream({doStream:async()=>{throw providerError;}})).stream);
+  await collect((await mw.wrapStream({doStream:async()=>({stream:parts([
+    {type:'response-metadata',id:'gen_unfinished123',headers:{authorization:secret}}
+  ])})})).stream);
+  await collect((await mw.wrapStream({doStream:async()=>({stream:parts([
+    {type:'response-metadata',id:secret},{type:'error',error:{message:secret,generationId:secret}}
+  ])})})).stream);
+  assert.deepEqual(records,[
+    {value:{id:'gen_rejected123'},outcome:'failed'},{value:{id:'gen_rejected123'},outcome:'failed'},
+    {value:{id:'gen_unfinished123'},outcome:'interrupted'},{value:{},outcome:'failed'}
+  ]);
+});
+
+test('a completed provider step retains its generation ID even if a later review fails',async()=>{
+  for(const mode of ['generate','stream']){
+    const records=[];
+    const mark=provider=>(value,outcome='response')=>records.push([provider,outcome,value.id]);
+    const mw=actionMiddleware({getReceipt:read,onUsage:mark('primary'),fail:async()=>noActionMessage,
+      review:{onUsage:mark('review'),generate:async()=>{throw Object.assign(new Error('Unavailable'),{generationId:'gen_review1234'});}}});
+    const gatewayMeta={gateway:{gatewayGenerationId:'gen_primary123'}};
+    const first={...answerFrom('routine',[handoff]),response:{modelId:'routine',id:'provider-id'},providerMetadata:gatewayMeta};
+    const params={tools:[commandSchema]};
+    if(mode==='generate')await mw.wrapGenerate({params,doGenerate:async()=>first});
+    else await collect((await mw.wrapStream({params,doStream:async()=>({stream:parts([
+      {type:'response-metadata',modelId:'routine',id:'provider-id'},handoff,
+      {type:'finish',finishReason:finished,usage:first.usage,providerMetadata:gatewayMeta}
+    ])})})).stream);
+    assert.deepEqual(records,[['primary','response','gen_primary123'],['review','failed','gen_review1234']]);
+  }
+});
+
+test('client cancellation records one interrupted stream and emits no model failure receipt',async()=>{
+  const records=[];
+  const upstream=new ReadableStream({start(c){c.enqueue({type:'stream-start',warnings:[]});}});
+  const mw=actionMiddleware({getReceipt:read,fail:()=>assert.fail('client cancelled'),onUsage:(value,outcome)=>records.push({value,outcome})});
+  const {stream}=await mw.wrapStream({doStream:async()=>({stream:upstream})});
+  const reader=stream.getReader();
+  assert.equal((await reader.read()).value.type,'stream-start');
+  await reader.cancel();
+  assert.deepEqual(records,[{value:{},outcome:'interrupted'}]);
+});
+
+test('signed Eve accounting correlates a run and preserves the last complete usage on a later failure',async t=>{
+  process.env.SUPABASE_SECRET_KEY='fixture-only';
+  const w=fixture(),{ctx}=await context(w,{message:'Interpret the brief',requestId:'metered-run-id'});
+  const {onUsage}=await eveModelCall(ctx,w.deps);
+  const entries=[];
+  t.mock.method(console,'info',line=>entries.push(JSON.parse(line)));
+  await onUsage({id:'gen_success123',usage:{cost:'0.01'}});
+  const saved=structuredClone(w.d.bots[0].lastModelUsage);
+  await onUsage({id:'gen_failed123'},'failed');
+  assert.deepEqual(w.d.bots[0].lastModelUsage,saved);
+  assert.deepEqual(entries.map(row=>[row.generationId,row.outcome,row.billedUsd]),[
+    ['gen_success123','response',0.01],['gen_failed123','failed',null]]);
+  assert.ok(entries[0].botRef && entries[0].runRef);
+  assert.equal(entries[0].botRef,entries[1].botRef);
+  assert.equal(entries[0].runRef,entries[1].runRef);
+  assert.ok(!JSON.stringify(entries).includes('metered-run-id'));
+});

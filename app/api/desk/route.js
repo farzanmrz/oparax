@@ -68,6 +68,11 @@ export function POST(req){return authenticated(req,async user=>{const raw=await 
    });
    if(request)dispatchResearch(user.id,id,request.work,request.sourceWork);
  }
+ else if(action==='prepareOutreach'){
+   const {messageAgent}=await import('../../../lib/conversation.mjs');
+   const person=lead((await read()).data,p.prospectId);
+   await messageAgent({id,requestId:p.requestId,message:'Draft '+(p.channel==='email'?'an email':'a LinkedIn introduction')+' for '+person.person+' at '+person.company+' for review.',draftTarget:{prospectId:person.id,channel:p.channel}});
+ }
  else if(action==='connect')await connect(p);
  else await edit(d=>{switch(action){
  case 'reviewProspect':{reviewProspect(d,id,p.prospectId,p.decision);break;}
