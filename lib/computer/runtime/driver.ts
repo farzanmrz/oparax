@@ -392,6 +392,17 @@ async function submitsToSite(field, onSite) {
   return onSite(action);
 }
 
+// Types one key at a time so a timed-out fill stops between keys instead of finishing the text.
+async function typeInto(page, field, text, cancelled) {
+  await field.evaluate((el) => { el.value = ''; el.focus(); });
+  for (const key of text) {
+    if (cancelled()) return false;
+    await page.keyboard.type(key);
+    await sleep(20);
+  }
+  return !cancelled();
+}
+
 async function signIn(input, cancelled) {
   const page = await activePage(await browser());
   const onSite = (raw) => {
@@ -410,11 +421,10 @@ async function signIn(input, cancelled) {
     const user = await findField(page, onSite, USERNAME);
     if (!user) return 'failed';
     if (!(await submitsToSite(user, onSite)) || !onSite(page.url())) return 'wrong_site';
+    if (cancelled() || !(await typeInto(page, user, input.username, cancelled))) return 'failed';
     if (cancelled()) return 'failed';
-    await user.evaluate((el) => { el.value = ''; el.focus(); });
-    await user.type(input.username, { delay: 20 });
     await user.press('Enter');
-    for (let i = 0; i < 20 && !password; i++) {
+    for (let i = 0; i < 20 && !password && !cancelled(); i++) {
       await sleep(500);
       password = await findField(page, onSite, 'input[type=password]');
     }
@@ -429,16 +439,13 @@ async function signIn(input, cancelled) {
     const field = user.asElement();
     if (field) {
       if (!(await submitsToSite(field, onSite)) || !onSite(page.url())) return 'wrong_site';
-      if (cancelled()) return 'failed';
-      await field.evaluate((el) => { el.value = ''; el.focus(); });
-      await field.type(input.username, { delay: 20 });
+      if (cancelled() || !(await typeInto(page, field, input.username, cancelled))) return 'failed';
     }
   }
   // Checked again at the moment of typing: the page may have moved since it was found.
   if (!(await submitsToSite(password, onSite)) || !onSite(page.url())) return 'wrong_site';
+  if (cancelled() || !(await typeInto(page, password, input.password, cancelled))) return 'failed';
   if (cancelled()) return 'failed';
-  await password.evaluate((el) => { el.value = ''; el.focus(); });
-  await password.type(input.password, { delay: 20 });
   await password.press('Enter');
   await page.waitForNetworkIdle({ idleTime: 800, timeout: 15000 }).catch(() => {});
   const challenge = await page.evaluate(() => {
@@ -463,10 +470,15 @@ async function fill(input, viewers) {
   let timer;
   let stop = false;
   try {
-    return await Promise.race([
-      signIn(input, () => stop),
+    const work = signIn(input, () => stop).catch(() => 'failed');
+    const result = await Promise.race([
+      work,
       new Promise((resolve) => { timer = setTimeout(() => { stop = true; resolve('failed'); }, FILL_MS); }),
     ]);
+    // After a timeout the sign-in stops at its next check, before another key or Enter; the lock
+    // and the viewers wait for that, so nothing is typed while the live view is back.
+    await work;
+    return result;
   } catch {
     return 'failed';
   } finally {

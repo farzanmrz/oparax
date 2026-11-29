@@ -14,4 +14,12 @@ describe("the computer's browser driver", () => {
       DRIVER_CJS.indexOf("await tab.goto(url"),
     );
   });
+
+  test("the sign-in checks for a timeout before every Enter and waits for the fill to stop", () => {
+    const lines = DRIVER_CJS.split("\n");
+    const enters = lines.flatMap((line, i) => (line.includes(".press('Enter')") ? [i] : []));
+    expect(enters.length).toBe(2);
+    for (const i of enters) expect(lines[i - 1].trim()).toBe("if (cancelled()) return 'failed';");
+    expect(DRIVER_CJS).toContain("await work;");
+  });
 });
