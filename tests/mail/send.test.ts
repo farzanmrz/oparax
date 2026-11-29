@@ -790,3 +790,84 @@ describe("a reply that arrived before the send's thread was stored", () => {
     );
   });
 });
+
+describe("a follow-up paused because an early reply could not be read", () => {
+  // A follow-up of a first email sent in thr-1, with one early message in the thread.
+  function pausedFollowUp(trust: string) {
+    setup({
+      bot: bot({ trust }),
+      email: email({ kind: "follow_up", origin: "timer", in_reply_to: "first-msg" }),
+      extra: {
+        follow_ups: [{ id: "fu", email_id: FIRST, follow_up_email_id: EMAIL, status: "drafted" }],
+        inbound_messages: [
+          {
+            id: "in-early",
+            bot_id: BOT,
+            user_id: USER,
+            kind: "other",
+            person_id: null,
+            thread_id: "thr-1",
+            received_at: "2026-11-26T10:00:00Z",
+          },
+        ],
+      },
+    });
+    db.rows("emails").push(
+      email({
+        id: FIRST,
+        status: "sent",
+        thread_id: "thr-1",
+        claimed_at: "2026-11-26T10:00:00Z",
+        sent_at: "2026-11-26T10:00:01Z",
+      }),
+    );
+  }
+  const spam = {
+    ok: true,
+    value: { message_id: "x", labels: ["spam"], from: "Bob <bob@acme.com>", thread_id: "thr-1" },
+  };
+  const auto = bot({ trust: "auto" }) as Parameters<typeof settleBot>[0];
+
+  test("is marked to be tried again whoever pressed send", async () => {
+    pausedFollowUp("ask");
+    getMessage.mockResolvedValue(refused("unclear", 500));
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "notSent" });
+    expect(stored()).toMatchObject({ status: "draft", error: "replyCheck" });
+  });
+
+  test("a trusted bot's is sent by a later run of the mail job", async () => {
+    pausedFollowUp("auto");
+    getMessage.mockResolvedValue(refused("unclear", 500));
+    await settleBot(auto);
+    expect(replyToMessage).not.toHaveBeenCalled();
+    Object.assign(stored(), { status: "draft", error: "replyCheck", attempt: null });
+    getMessage.mockResolvedValue(spam);
+    replyToMessage.mockResolvedValue(sent("msg-2"));
+    await settleBot(auto);
+    expect(replyToMessage).toHaveBeenCalledTimes(1);
+    expect(stored().status).toBe("sent");
+  });
+
+  test("it keeps its mark through a switch to ask and back, then goes", async () => {
+    pausedFollowUp("ask");
+    Object.assign(stored(), { error: "replyCheck" });
+    // The job read the bot as auto; the owner had switched it to ask.
+    await settleBot(auto);
+    expect(replyToMessage).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ status: "draft", error: "replyCheck" });
+    Object.assign(db.find("bots", BOT) ?? {}, { trust: "auto" });
+    getMessage.mockResolvedValue(spam);
+    replyToMessage.mockResolvedValue(sent("msg-2"));
+    await settleBot(auto);
+    expect(replyToMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test("a bot on ask does not send it", async () => {
+    pausedFollowUp("ask");
+    Object.assign(stored(), { error: "replyCheck" });
+    getMessage.mockResolvedValue(spam);
+    await settleBot(bot({ trust: "ask" }) as Parameters<typeof settleBot>[0]);
+    expect(replyToMessage).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ status: "draft", error: "replyCheck" });
+  });
+});

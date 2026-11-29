@@ -404,7 +404,7 @@ export async function sendEmail(input: {
   const claimed: Email = { ...email, attempt, status: "sending", claimed_at: claimedAt };
   // The claim locked the bot row, so the trust read now is the trust at the moment of sending.
   if (input.by === "bot" && !(await stillTrusted(bot.id))) {
-    await settle(claimed, { status: "draft", held: email.held }, ["sending"]);
+    await settle(claimed, { status: "draft", held: email.held, error: email.error }, ["sending"]);
     return { ok: false, error: "ownerSends" };
   }
 
@@ -414,9 +414,12 @@ export async function sendEmail(input: {
   }
   if (claimed.kind === "follow_up") {
     const due = await followUpStillDue(bot, claimed);
-    // An early reply that cannot be read yet: the draft waits and nothing is sent.
+    // An early reply that cannot be read yet: the draft waits and nothing is sent. The mark is
+    // written on every pass (the claim clears it), so a trusted bot's mail job sends it later.
     if (due === null) {
-      await settle(claimed, { status: "draft", held: email.held }, ["sending"]);
+      await settle(claimed, { status: "draft", held: email.held, error: "replyCheck" }, [
+        "sending",
+      ]);
       return { ok: false, error: "notSent" };
     }
     if (!due) {
@@ -537,7 +540,8 @@ function startOfUtcDay(): string {
 }
 
 /**
- * The mail job for one ready bot: its unconfirmed emails, and its held drafts when trusted.
+ * The mail job for one ready bot: its unconfirmed emails, and its held drafts and paused follow-ups
+ * when trusted.
  * `canDeliver` is false when this run could not check the inbox: a reply may be waiting unseen,
  * so nothing is delivered; stale sends still become unconfirmed and sends found in the sent mail
  * are still finished.
@@ -553,7 +557,7 @@ export async function settleBot(bot: Bot, canDeliver = true): Promise<void> {
     .eq("status", "unconfirmed");
   if (error) fail("unconfirmed read", error);
   for (const email of unconfirmed) await settleUnconfirmed(bot, email, canDeliver);
-  // A bot on ask keeps its held drafts; the card says why they wait.
+  // A bot on ask keeps its held drafts and paused follow-ups; the card says why they wait.
   if (bot.trust !== "auto" || !canDeliver) return;
   const { data: held, error: heldError } = await admin
     .from("emails")
@@ -565,7 +569,17 @@ export async function settleBot(bot: Bot, canDeliver = true): Promise<void> {
     // Held today means the limit is still today's; the day has to turn first.
     .lt("updated_at", startOfUtcDay());
   if (heldError) fail("held read", heldError);
-  for (const email of held) {
+  // A follow-up paused because an early reply could not be read waits for no day to turn.
+  const { data: paused, error: pausedError } = await admin
+    .from("emails")
+    .select("id, version")
+    .eq("bot_id", bot.id)
+    .eq("status", "draft")
+    .eq("kind", "follow_up")
+    .eq("error", "replyCheck");
+  if (pausedError) fail("paused read", pausedError);
+  const waiting = new Map([...held, ...paused].map((email) => [email.id, email]));
+  for (const email of waiting.values()) {
     await sendEmail({
       emailId: email.id,
       botId: bot.id,
