@@ -178,6 +178,17 @@ describe("the RocketReach lookup", () => {
     expect(db.rows("accounts")[0].rocketreach_state).toBe("invalid");
   });
 
+  test("a late 401 for a key replaced meanwhile leaves the new key connected", async () => {
+    setup();
+    // The owner connects a new key while the old key's lookup is still waiting for its answer.
+    rocketreach.mockImplementationOnce(async () => {
+      db.on("sb_secret_read", () => "rr-new-key");
+      return new Response("{}", { status: 401 });
+    });
+    await (await tool()).execute({ personId: PERSON }, ctx);
+    expect(db.rows("accounts")[0].rocketreach_state).toBe("connected");
+  });
+
   test.each([429, 403, 404])(
     "a %s on the status read keeps the lookup pending and never submits again",
     async (status) => {

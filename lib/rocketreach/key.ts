@@ -53,8 +53,12 @@ export async function readKey(userId: string): Promise<string | null> {
   return key || null;
 }
 
-/** RocketReach answered 401: the key stays stored but is no longer offered to the bot. */
-export async function markInvalid(userId: string): Promise<void> {
+/**
+ * RocketReach answered 401 to `usedKey`: the key stays stored but is no longer offered to the bot.
+ * A late 401 for a key the owner has since replaced changes nothing, so the new key stays connected.
+ */
+export async function markInvalid(userId: string, usedKey: string): Promise<void> {
+  if ((await readKey(userId)) !== usedKey) return;
   const { error } = await createAdminClient()
     .from("accounts")
     .update({ rocketreach_state: "invalid" })

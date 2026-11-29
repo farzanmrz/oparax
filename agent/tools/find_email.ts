@@ -58,19 +58,24 @@ async function setLookup(personId: string, fields: Partial<Tables<"people">>): P
 }
 
 /** One RocketReach answer, stored on the person, and the sentence the bot reads about it. */
-async function settle(userId: string, person: Person, answer: Lookup): Promise<string> {
+async function settle(
+  userId: string,
+  key: string,
+  person: Person,
+  answer: Lookup,
+): Promise<string> {
   if (!answer.ok) {
     // A lookup already submitted stays pending with its id whatever the status read answers, so
     // the next call reads it again instead of submitting, and paying, a second time.
     if (person.lookup_state === "pending" && person.lookup_ref) {
       if (answer.status === 401) {
-        await markInvalid(userId);
+        await markInvalid(userId, key);
         return "RocketReach rejected the key while reading this lookup. Tell the owner to reconnect RocketReach on the Connect apps page; the lookup is read again after that.";
       }
       return "RocketReach did not answer for this lookup just now. Call find_email for this person again later to read the result.";
     }
     if (answer.status === 401) {
-      await markInvalid(userId);
+      await markInvalid(userId, key);
       await setLookup(person.id, { lookup_state: "failed" });
       return "Nothing was found: RocketReach rejected the key. Tell the owner to reconnect RocketReach on the Connect apps page.";
     }
@@ -132,7 +137,7 @@ const findEmail = defineTool({
       return "REFUSED: RocketReach is not connected. Tell the owner it can be connected on the Connect apps page.";
 
     if (person.lookup_state === "pending" && person.lookup_ref) {
-      return settle(userId, person, await lookupStatus(key, person.lookup_ref));
+      return settle(userId, key, person, await lookupStatus(key, person.lookup_ref));
     }
     if (person.lookup_state === "done") {
       return "Nothing was looked up: RocketReach already answered for this person and found no verified work address.";
@@ -176,7 +181,7 @@ const findEmail = defineTool({
     );
     // RocketReach's id is stored at once, so a crash after this point is read back, never resent.
     if (answer.ok) await setLookup(person.id, { lookup_ref: answer.profile.id });
-    return settle(userId, { ...person, lookup_state: "none", lookup_ref: null }, answer);
+    return settle(userId, key, { ...person, lookup_state: "none", lookup_ref: null }, answer);
   },
 });
 
