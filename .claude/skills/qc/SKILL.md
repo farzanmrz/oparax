@@ -4,7 +4,7 @@ description: >-
   The review side of feature work, same behavior in either host. Reviews what a build
   committed: one component (/qc <N> --component <id>) or the whole feature branch
   (/qc <N> --integration, or a bare /qc <N>). Checks plan coverage, runs the gates (build, type check and the whole test suite),
-  reviews the tests themselves, screenshots changed screens, launches five CLI review lanes on the diff and the
+  reviews the tests themselves, screenshots changed screens, launches the CLI review lanes on the diff and the
   screenshots, reviews the diff itself, folds every finding into one fix list, writes
   the result file the run reads, and hands the list straight back to the builder on
   Opus High. Not for building or fixing; that is /build or $build.
@@ -23,7 +23,7 @@ The run starts this headless (`claude -p "/qc <N> --integration" --model claude-
 - **Autonomous.** Never end a turn on a question or a promise; the only stops are the STOPs below, each ending with the result file and a plain blocker.
 - **Claim only what a tool result shows.**
 - **Minimal fixes.** Each item corrects exactly what its finding names, the simplest way.
-- **Report in chat, not files** (owner, October 2): no dispositions, contract copies or per-round folders. The fix list and the result file are the only outputs.
+- **Report in chat, not files** (owner, October 2): no dispositions, contract copies or per-round folders. The fix list, the result file and the later list of section 6 are the only outputs.
 
 ## Names
 
@@ -90,11 +90,15 @@ One background subagent on an explicitly named mechanical model (Sonnet in Claud
 3. **Run the `qc` profile** per [review lanes](../feature/references/review-lanes.md) with `--run-dir <run dir>`, `--brief <brief>`, `--checkout <checkout>` and one `--add-dir` per skill folder, preview first.
 4. **Your own review while they run**, under the same brief, reading whatever real code the diff touches, with `reference-led-design` and `accessibility` loaded for the screenshots. It most often catches "the plan asked for X and X quietly did not land"; finish it before the first lane returns where you can.
 
+**Rounds after the first (owner, November 29, 2026).** When `<R>` is 2 or more, the lanes and your own review judge only the last fix round, never the whole branch again: by then every line of it has been read in full. The diff under review is `<fix range>`: from the commit the last fix build started on (`round_base_commit` of this unit in `.feature/run-<N>.json`; standalone, the parent of the commit `fix: round <R-1> item 1 of ...`) to HEAD, with the same excluded paths. In the brief, replace "one holistic pass" and the `<range>` diff command with that diff and these two questions, and say that the rest of the branch is context to read, not code under review: did each item of the applied fix list land as it was written, and did a fix break something that worked before it. The brief also states the bar of section 6, so a lane marks any finding below it `minor`.
+
 ## 6. Fold everything into one fix list
 
 Extract each lane as it ends (`OK`: every finding; `NO_FINDINGS`: nothing found, never dead; `OUT_OF_USAGE`: skipped, no resume, never dead; otherwise the one permitted resume, else dead; never invent findings). Your review and every lane stand equal. Merge duplicates; two lanes raising one point is high confidence. Spot-read cited code when a finding is contentious or a citation looks invented. Drop only for a reason a stranger would accept: it misreads the code (cite where), relitigates a settled decision, targets an excluded path or another component, rests on a skill rule without quoting our line, or duplicates an accepted item. Anything decision-shaped becomes an open question, never a fix.
 
 Each accepted finding becomes one self-contained item: `file`, `line`, `fix` (the approach in one or two lines, never a patch; for a test finding, the behavior and the expected result in plain words, never test code) and `owner` (one plain line: what was wrong for a user, what the fix does). A `fix` you composed rather than took from verified lane evidence is checked against every lane's evidence, then traced in the repo, else becomes an open question; if any were composed, one fresh read-only subagent on an explicitly named judgment model (Opus in Claude Code, Sol or Astra in Codex) attacks only those approaches, and its findings are folded in the same way.
+
+**The bar in rounds after the first (owner, November 29, 2026).** When `<R>` is 2 or more, an accepted finding becomes a fix only when one of these holds: an item of the last fix list did not do what it said; a fix breaks ordinary use (what one person does in the journeys, in one tab, with an ordinary amount of data); or it loses or exposes money, mail or a saved password in ordinary use. Every other accepted finding (two requests at the same moment, a boundary of time or size nobody reaches in ordinary use, a fault that needs another fault first) is listed, not fixed: append its `owner` line to `.feature/later-<N>-<mode>.md`, one line each, never overwriting earlier lines, and never raise a listed line again. A finding outside `<fix range>` is listed the same way unless it loses or exposes money, mail or a saved password. A round whose findings are all listed is a PASS.
 
 ## 7. Write the outputs
 
@@ -128,7 +132,7 @@ Each accepted finding becomes one self-contained item: `file`, `line`, `fix` (th
 
 ## 8. Report plainly
 
-No code terms, raw findings, paths or counts. **What got built** (one or two lines from your coverage read). **Gates:** GREEN, fixes handed over after RED, or STOP. **Tests:** in plain words how many ran and passed, what they protect, and what they do not prove (the database's own rules, the outside services, and how screens look), so a green run is never read as proof of those. **Fixes for the builder:** each `owner` line, or "none". **Open questions:** each with its tradeoff. **One closing line:** each lane's elapsed seconds, "the <lane> review did not come back" for a dead lane, and "<lane> skipped: out of usage" for an `OUT_OF_USAGE` lane (owner, October 13). If asked what was dropped, answer plainly; never volunteer it.
+No code terms, raw findings, paths or counts. **What got built** (one or two lines from your coverage read). **Gates:** GREEN, fixes handed over after RED, or STOP. **Tests:** in plain words how many ran and passed, what they protect, and what they do not prove (the database's own rules, the outside services, and how screens look), so a green run is never read as proof of those. **Fixes for the builder:** each `owner` line, or "none". **Listed, not fixed:** each line this round added to the later list, or "none". **Open questions:** each with its tradeoff. **One closing line:** each lane's elapsed seconds, "the <lane> review did not come back" for a dead lane, and "<lane> skipped: out of usage" for an `OUT_OF_USAGE` lane (owner, October 13). If asked what was dropped, answer plainly; never volunteer it.
 
 ## 9. Hand the fixes to the builder, then stop
 

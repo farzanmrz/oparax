@@ -1,6 +1,6 @@
 ---
 name: qc
-description: "Review what $build committed on an oparax issue: one component scope in the active feature checkout ($qc <N> --component <id>), or the whole ft/<N> or bf/<N> branch after its components are built ($qc <N> --integration, or a bare $qc <N>). Checks plan coverage, runs the gates (build, type check and the whole test suite), reviews the tests themselves, launches eight CLI review lanes plus a holistic pass in this session, folds every finding into one fix list, writes the result file, and launches $build for queued fixes (or records an independent PASS with the reviewed SHA). Use only when the owner explicitly types $qc in Codex. Never invoke automatically during other work."
+description: "Review what $build committed on an oparax issue: one component scope in the active feature checkout ($qc <N> --component <id>), or the whole ft/<N> or bf/<N> branch after its components are built ($qc <N> --integration, or a bare $qc <N>). Checks plan coverage, runs the gates (build, type check and the whole test suite), reviews the tests themselves, launches the CLI review lanes plus a holistic pass in this session, folds every finding into one fix list, writes the result file, and launches $build for queued fixes (or records an independent PASS with the reviewed SHA). Use only when the owner explicitly types $qc in Codex. Never invoke automatically during other work."
 argument-hint: "<issue #> --component <id> | --integration"
 ---
 
