@@ -3,7 +3,7 @@
 import type { Interaction } from "eve/events";
 import { KeyRound, Search } from "lucide-react";
 import { useState } from "react";
-import { chat, codes } from "@/components/chat/copy";
+import { chat, codes, codeText } from "@/components/chat/copy";
 import { postJson, ROUTES_READY, useChatCards } from "@/components/chat/hooks";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,11 +18,25 @@ import { Spinner } from "@/components/ui/spinner";
 
 type Decide = (interactionId: string, approve: boolean) => Promise<void>;
 
-function loginIdOf(interaction: Interaction): string | null {
+function inputOf(interaction: Interaction): Record<string, unknown> {
   const input = interaction.call?.input;
-  if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
-  const id = (input as Record<string, unknown>).loginId;
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return {};
+  return input as Record<string, unknown>;
+}
+
+function loginIdOf(interaction: Interaction): string | null {
+  const id = inputOf(interaction).loginId;
   return typeof id === "string" ? id : null;
+}
+
+function versionOf(interaction: Interaction): number | undefined {
+  const version = inputOf(interaction).version;
+  return typeof version === "number" ? version : undefined;
+}
+
+/** True for linkedin.com and its subdomains (the rule isLinkedInSite in lib/vault/logins.ts). */
+function isLinkedIn(site: string): boolean {
+  return site === "linkedin.com" || site.endsWith(".linkedin.com");
 }
 
 /**
@@ -36,8 +50,9 @@ export function ApprovalDialog({
   readonly interactions: readonly Interaction[];
   readonly decide: Decide;
 }) {
-  const { state } = useChatCards();
+  const { state, refresh } = useChatCards();
   const [pending, setPending] = useState<"once" | "always" | "deny" | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const current = interactions.find((item) => item.request.kind === "approval" && !item.answer);
   if (!current) return null;
 
@@ -48,17 +63,38 @@ export function ApprovalDialog({
   async function answer(choice: "once" | "always" | "deny") {
     if (!current) return;
     setPending(choice);
-    // Always allow remembers the login for this bot before approving this call, so the approval
-    // is counted as always rather than once (agent/channels/eve.ts).
-    if (choice === "always" && login) {
-      await postJson(
-        `/api/bots/${state.bot.id}/vault/grants`,
-        { loginId: login.id, allowed: true },
-        "PUT",
-      );
+    setError(null);
+    const path = `/api/bots/${state.bot.id}/vault/grants`;
+    let granted = false;
+    try {
+      // Always allow remembers the login for this bot before approving this call, so the approval
+      // is counted as always rather than once (agent/channels/eve.ts). The version is the one
+      // this request named, so a password replaced since is not allowed by it.
+      if (choice === "always" && login) {
+        const result = await postJson(
+          path,
+          { loginId: login.id, allowed: true, version: versionOf(current) },
+          "PUT",
+        );
+        void refresh();
+        if (!result.ok) {
+          setError(codeText(result.error) ?? chat.approvalFailed);
+          return;
+        }
+        granted = true;
+      }
+      try {
+        await decide(current.interactionId, choice !== "deny");
+      } catch {
+        if (granted && login) {
+          await postJson(path, { loginId: login.id, allowed: false }, "PUT");
+          void refresh();
+        }
+        setError(chat.approvalFailed);
+      }
+    } finally {
+      setPending(null);
     }
-    await decide(current.interactionId, choice !== "deny");
-    setPending(null);
   }
 
   const title =
@@ -73,7 +109,7 @@ export function ApprovalDialog({
       : tool === "find_email"
         ? codes.lookupAsk
         : chat.approvalBody(current.call?.name ?? current.request.prompt);
-  const linkedin = login?.site.endsWith("linkedin.com") ?? false;
+  const linkedin = login ? isLinkedIn(login.site) : false;
 
   return (
     <Dialog open>
@@ -91,6 +127,11 @@ export function ApprovalDialog({
         </DialogHeader>
         {linkedin ? (
           <p className="text-[13px] text-[var(--caution)]">{codes.linkedinWarning}</p>
+        ) : null}
+        {error ? (
+          <p role="alert" className="text-[13px] text-[var(--error)]">
+            {error}
+          </p>
         ) : null}
         <DialogFooter className="gap-2">
           <Button variant="ghost" onClick={() => answer("deny")} disabled={pending !== null}>

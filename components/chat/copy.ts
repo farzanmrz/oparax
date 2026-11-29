@@ -35,6 +35,7 @@ export function codeText(code: string): string | null {
 
 export const chat = {
   turnFailed: "I could not finish that. Nothing was sent.",
+  approvalFailed: "Your answer did not go through. Try again.",
   retry: "Retry",
   followUpFailed: "The follow-up could not be written.",
   sessionFailed: "The chat could not connect. Reload the page to try again.",

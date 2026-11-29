@@ -3,9 +3,17 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const writes: { op: string; args: unknown[] }[] = [];
 let ownedLogin = true;
+// The stored login's version on each read, in order; the last one repeats.
+let versions: number[] = [2];
 
 function table() {
   const chain = {
+    select: () => chain,
+    eq: () => chain,
+    maybeSingle: async () => ({
+      data: { id: LOGIN, version: versions.length > 1 ? versions.shift() : versions[0] },
+      error: null,
+    }),
     upsert: (...args: unknown[]) => {
       writes.push({ op: "upsert", args });
       return Promise.resolve({ error: null });
@@ -61,6 +69,7 @@ function call(body: unknown) {
 beforeEach(() => {
   writes.length = 0;
   ownedLogin = true;
+  versions = [2];
 });
 
 describe("Always allow", () => {
@@ -104,5 +113,28 @@ describe("Always allow", () => {
     const response = await call({ loginId: "linkedin.com", allowed: "yes" });
     expect(response.status).toBe(400);
     expect(writes).toEqual([]);
+  });
+});
+
+describe("Always allow from an approval", () => {
+  test("the approved version grants it", async () => {
+    const response = await call({ loginId: LOGIN, allowed: true, version: 2 });
+    expect(response.status).toBe(200);
+    expect(writes.map((write) => write.op)).toEqual(["upsert"]);
+  });
+
+  test("a stale version grants nothing", async () => {
+    versions = [3];
+    const response = (await call({ loginId: LOGIN, allowed: true, version: 2 })) as NextResponse;
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ ok: false, error: "loginChanged" });
+    expect(writes).toEqual([]);
+  });
+
+  test("a password replaced during the write removes the grant again", async () => {
+    versions = [2, 3];
+    const response = await call({ loginId: LOGIN, allowed: true, version: 2 });
+    expect(response.status).toBe(409);
+    expect(writes.map((write) => write.op)).toEqual(["upsert", "delete"]);
   });
 });
