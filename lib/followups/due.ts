@@ -4,6 +4,7 @@ import { startTimerSession } from "@/lib/agent/session";
 import { track } from "@/lib/analytics/events";
 import { JOB_MINUTES, MAX_TIMER_TRIES, TIMER_RETRY_HOURS } from "@/lib/limits";
 import { discardUnlinkedFollowUps, syncBotInbox } from "@/lib/mail/ingest";
+import { adoptEarlyReplies } from "@/lib/mail/send";
 import { reportServerException } from "@/lib/observability/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
@@ -103,6 +104,16 @@ async function repliedSinceFirst(row: Due): Promise<boolean> {
   return (count ?? 0) > 0;
 }
 
+async function earlyRepliesChecked(bot: Tables<"bots">, row: Due): Promise<boolean> {
+  const { data: first, error } = await createAdminClient()
+    .from("emails")
+    .select("person_id, claimed_at, thread_id")
+    .eq("id", row.email_id)
+    .maybeSingle();
+  if (error) fail("first email read", error);
+  return !first || (await adoptEarlyReplies(bot, first, first.thread_id));
+}
+
 /** "failed" when the inbox sync could not finish, so the job shows a failed run. */
 async function processOne(row: Due, now: number): Promise<"failed" | undefined> {
   const until = await claim(row.id, now);
@@ -119,8 +130,10 @@ async function processOne(row: Due, now: number): Promise<"failed" | undefined> 
   // A bot being deleted takes its follow-ups with it; the short claim just runs out.
   if (!bot || bot.deleting_at) return;
 
-  // A reply or bounce that arrived but was not recorded yet cancels the follow-up here.
-  if (!(await syncBotInbox(bot))) {
+  // A reply or bounce that arrived but was not recorded yet cancels the follow-up here. So does an
+  // early reply kept as `other` before the first email's thread was stored; while one cannot be
+  // read, the inbox check is unfinished and no follow-up goes.
+  if (!(await syncBotInbox(bot)) || !(await earlyRepliesChecked(bot, row))) {
     await release(row.id, until);
     return "failed";
   }

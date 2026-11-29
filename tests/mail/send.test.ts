@@ -716,6 +716,55 @@ describe("a reply that arrived before the send's thread was stored", () => {
     expect(db.rpc.mock.calls.map(([name]) => name)).not.toContain("sb_cancel_follow_up");
   });
 
+  // The follow-up of a first email sent in thr-1, whose early reply was stored after the first look.
+  function followUpOfSentFirst() {
+    setup({
+      email: email({ kind: "follow_up", origin: "timer", in_reply_to: "first-msg" }),
+      extra: {
+        follow_ups: [{ id: "fu", email_id: FIRST, follow_up_email_id: EMAIL, status: "drafted" }],
+      },
+    });
+    db.rows("emails").push(
+      email({
+        id: FIRST,
+        status: "sent",
+        thread_id: "thr-1",
+        claimed_at: "2026-11-26T10:00:00Z",
+        sent_at: "2026-11-26T10:00:01Z",
+      }),
+    );
+    early("in-late", "2026-11-26T10:00:00Z");
+  }
+
+  test("one stored after the first look is found before the follow-up goes, and stops it", async () => {
+    followUpOfSentFirst();
+    getMessage.mockResolvedValue(provider(["received"]));
+    replyToMessage.mockResolvedValue(sent("msg-2"));
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "stale" });
+    expect(replyToMessage).not.toHaveBeenCalled();
+    expect(db.find("inbound_messages", "in-late")).toMatchObject({
+      kind: "reply",
+      person_id: PERSON,
+    });
+  });
+
+  test("one whose refetch fails sends no follow-up and keeps the draft", async () => {
+    followUpOfSentFirst();
+    getMessage.mockResolvedValue(refused("unclear", 500));
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "notSent" });
+    expect(replyToMessage).not.toHaveBeenCalled();
+    expect(stored().status).toBe("draft");
+    expect(db.find("inbound_messages", "in-late")?.kind).toBe("other");
+  });
+
+  test("spam in the thread stays other and the follow-up still goes", async () => {
+    followUpOfSentFirst();
+    getMessage.mockResolvedValue(provider(["received", "spam"]));
+    replyToMessage.mockResolvedValue(sent("msg-2"));
+    expect(await sendEmail(input)).toEqual({ ok: true });
+    expect(db.find("inbound_messages", "in-late")?.kind).toBe("other");
+  });
+
   test("the early-reply read failing after delivery still answers sent", async () => {
     setup();
     early("in-colleague", NOW.toISOString());

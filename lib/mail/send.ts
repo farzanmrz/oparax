@@ -139,10 +139,16 @@ async function finish(
  * A reply from another address that arrived before this send's thread id was stored could not be
  * matched and was kept as `other`. Once the thread is known, such a message received since the
  * claim is that person's reply and stops the follow-up. Stored rows keep no labels, so each is
- * read again and judged by the same rules as a new message; one that cannot be read stays as it is.
+ * read again and judged by the same rules as a new message. It runs when the send finishes and
+ * again before any follow-up goes, because a message can be stored just after the first look.
+ * Answers false while a matching message cannot be read (other than gone): the check is unfinished.
  */
-async function adoptEarlyReplies(bot: Bot, email: Email, threadId: string): Promise<void> {
-  if (!email.claimed_at || !bot.inbox_id) return;
+export async function adoptEarlyReplies(
+  bot: Bot,
+  first: Pick<Email, "person_id" | "claimed_at">,
+  threadId: string | null,
+): Promise<boolean> {
+  if (!first.claimed_at || !bot.inbox_id || !threadId) return true;
   const admin = createAdminClient();
   const { data: rows, error } = await admin
     .from("inbound_messages")
@@ -150,15 +156,20 @@ async function adoptEarlyReplies(bot: Bot, email: Email, threadId: string): Prom
     .eq("bot_id", bot.id)
     .eq("kind", "other")
     .eq("thread_id", threadId)
-    .gte("received_at", email.claimed_at);
+    .gte("received_at", first.claimed_at);
   if (error) fail("early replies read", error);
   let adopted = false;
+  let finished = true;
   for (const row of rows) {
     const message = await getMessage(bot.inbox_id, providerId(bot.id, row.id));
-    if (!message.ok || !genuineMessage(bot, message.value)) continue;
+    if (!message.ok) {
+      if (message.status !== 404) finished = false;
+      continue;
+    }
+    if (!genuineMessage(bot, message.value)) continue;
     const { data: marked, error: markError } = await admin
       .from("inbound_messages")
-      .update({ kind: "reply", person_id: email.person_id })
+      .update({ kind: "reply", person_id: first.person_id })
       .eq("id", row.id)
       .eq("bot_id", bot.id)
       .eq("kind", "other")
@@ -169,14 +180,15 @@ async function adoptEarlyReplies(bot: Bot, email: Email, threadId: string): Prom
       track("reply_received", {}, bot.user_id);
     }
   }
-  if (!adopted) return;
+  if (!adopted) return finished;
   const { error: cancelError } = await admin.rpc("sb_cancel_follow_up", {
     p_user: bot.user_id,
-    p_person: email.person_id,
+    p_person: first.person_id,
     p_reason: "reply",
   });
   if (cancelError) fail("follow-up cancel", cancelError);
-  await discardUnlinkedFollowUps(bot.user_id, email.person_id);
+  await discardUnlinkedFollowUps(bot.user_id, first.person_id);
+  return finished;
 }
 
 /** Whether the recipient is still a saved person with this address, and not suppressed. */
@@ -206,8 +218,11 @@ async function recipientStillOk(email: Email): Promise<boolean> {
   );
 }
 
-/** A follow-up still due: its row is not cancelled and the person has not replied since. */
-async function followUpStillDue(email: Email): Promise<boolean> {
+/**
+ * A follow-up still due: its row is not cancelled and the person has not replied since. Null while
+ * an early reply in the first email's thread cannot be read, so nothing is decided yet.
+ */
+async function followUpStillDue(bot: Bot, email: Email): Promise<boolean | null> {
   const admin = createAdminClient();
   const { data: row, error } = await admin
     .from("follow_ups")
@@ -218,10 +233,11 @@ async function followUpStillDue(email: Email): Promise<boolean> {
   if (!row || row.status === "cancelled") return false;
   const { data: first, error: firstError } = await admin
     .from("emails")
-    .select("claimed_at, sent_at")
+    .select("person_id, claimed_at, sent_at, thread_id")
     .eq("id", row.email_id)
     .single();
   if (firstError) fail("first email read", firstError);
+  if (!(await adoptEarlyReplies(bot, first, first.thread_id))) return null;
   // From the claim, at or after it as the follow-up job counts (lib/followups/due.ts): a reply can
   // arrive while the first email is still unconfirmed.
   const { count, error: replyError } = await admin
@@ -250,10 +266,10 @@ export function outgoingMessage(email: Email): {
   };
 }
 
-async function stillWanted(email: Email): Promise<boolean> {
+async function stillWanted(bot: Bot, email: Email): Promise<boolean> {
   return (
     (await recipientStillOk(email)) &&
-    (email.kind !== "follow_up" || (await followUpStillDue(email)))
+    (email.kind !== "follow_up" || (await followUpStillDue(bot, email)) === true)
   );
 }
 
@@ -386,9 +402,17 @@ export async function sendEmail(input: {
     await settle(claimed, { status: "failed", error: "notSent" }, ["sending"]);
     return { ok: false, error: "notSent" };
   }
-  if (claimed.kind === "follow_up" && !(await followUpStillDue(claimed))) {
-    await settle(claimed, { status: "discarded" }, ["sending"]);
-    return { ok: false, error: "stale" };
+  if (claimed.kind === "follow_up") {
+    const due = await followUpStillDue(bot, claimed);
+    // An early reply that cannot be read yet: the draft waits and nothing is sent.
+    if (due === null) {
+      await settle(claimed, { status: "draft", held: email.held }, ["sending"]);
+      return { ok: false, error: "notSent" };
+    }
+    if (!due) {
+      await settle(claimed, { status: "discarded" }, ["sending"]);
+      return { ok: false, error: "stale" };
+    }
   }
   return record(bot, claimed, await deliver(bot, claimed), input.by);
 }
@@ -474,7 +498,7 @@ export async function settleUnconfirmed(bot: Bot, email: Email, canDeliver = tru
   const inWindow = Date.now() - claimedAt < IDEMPOTENCY_WINDOW_MS;
   // A repeat delivers the email if the first call never reached AgentMail, so it is made only while
   // the email is still wanted: the address not suppressed since, no reply to a follow-up since.
-  if (canDeliver && inWindow && (await stillWanted(email))) {
+  if (canDeliver && inWindow && (await stillWanted(bot, email))) {
     const answer = await deliver(bot, email);
     // Only a success is recorded. A rejected repeat (a 401, say) says nothing about the first
     // call, which may have gone out; 409 is a request still in flight or a changed payload. All

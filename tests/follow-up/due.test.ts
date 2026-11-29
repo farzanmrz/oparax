@@ -33,6 +33,7 @@ const startTimerSession = vi.fn();
 const overCap = vi.fn();
 const reportServerException = vi.fn();
 const discardUnlinkedFollowUps = vi.fn();
+const adoptEarlyReplies = vi.fn();
 
 /** The `or(...)` text processDue passes: unclaimed, or a claim that ended before that moment. */
 function claimable(orText: string): boolean {
@@ -57,7 +58,12 @@ function query(table: string) {
   const run = (single: boolean) => {
     if (table === "bots") return { data: bot, error: null };
     if (table === "people") return { data: person, error: null };
-    if (table === "emails") return { data: { claimed_at: firstClaimedAt }, error: null };
+    if (table === "emails") {
+      return {
+        data: { claimed_at: firstClaimedAt, person_id: PERSON, thread_id: "thr-1" },
+        error: null,
+      };
+    }
     if (table === "inbound_messages") {
       return { data: null, count: replyTimes.filter((at) => at >= gte).length, error: null };
     }
@@ -119,6 +125,9 @@ vi.mock("@/lib/mail/ingest", () => ({
   syncBotInbox: (...a: unknown[]) => syncBotInbox(...a),
   discardUnlinkedFollowUps: (...a: unknown[]) => discardUnlinkedFollowUps(...a),
 }));
+vi.mock("@/lib/mail/send", () => ({
+  adoptEarlyReplies: (...a: unknown[]) => adoptEarlyReplies(...a),
+}));
 vi.mock("@/lib/agent/session", () => ({
   startTimerSession: (...a: unknown[]) => startTimerSession(...a),
 }));
@@ -156,6 +165,7 @@ beforeEach(() => {
   overCap.mockReset().mockResolvedValue(false);
   reportServerException.mockReset();
   discardUnlinkedFollowUps.mockReset().mockResolvedValue(undefined);
+  adoptEarlyReplies.mockReset().mockResolvedValue(true);
 });
 
 describe("a due follow-up", () => {
@@ -213,6 +223,29 @@ describe("a due follow-up that must not be written", () => {
     await processDue({});
     expect(startTimerSession).not.toHaveBeenCalled();
     expect(row).toMatchObject({ status: "cancelled", cancel_reason: "reply", attempts: 0 });
+  });
+
+  test("early replies in the first email's thread are looked for again after the inbox sync", async () => {
+    adoptEarlyReplies.mockImplementation(async () => {
+      row.status = "cancelled";
+      row.cancel_reason = "reply";
+      return true;
+    });
+    await processDue({});
+    expect(adoptEarlyReplies).toHaveBeenCalledWith(
+      expect.objectContaining({ id: BOT }),
+      expect.objectContaining({ person_id: PERSON, claimed_at: firstClaimedAt }),
+      "thr-1",
+    );
+    expect(startTimerSession).not.toHaveBeenCalled();
+    expect(row).toMatchObject({ status: "cancelled", cancel_reason: "reply", attempts: 0 });
+  });
+
+  test("an early reply that cannot be read leaves the check unfinished: no follow-up, a failed run", async () => {
+    adoptEarlyReplies.mockResolvedValue(false);
+    expect(await processDue({})).toBe(1);
+    expect(startTimerSession).not.toHaveBeenCalled();
+    expect(row).toMatchObject({ status: "scheduled", attempts: 0, claimed_until: null });
   });
 
   test("a reply from before the first email does not cancel it", async () => {
