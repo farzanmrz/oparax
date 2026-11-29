@@ -210,10 +210,21 @@ export function EmailCard({ emailId }: { readonly emailId: string }) {
               </Button>
             </>
           ) : (
-            <Button size="sm" onClick={() => act("send")} disabled={!ready || pending !== null}>
-              {pending === "send" ? <Spinner data-icon="inline-start" /> : null}
-              {chat.retry}
-            </Button>
+            <>
+              <Button size="sm" onClick={() => act("send")} disabled={!ready || pending !== null}>
+                {pending === "send" ? <Spinner data-icon="inline-start" /> : null}
+                {chat.retry}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => act("discard")}
+                disabled={!ready || pending !== null}
+                className="ml-auto text-t3"
+              >
+                {chat.discard}
+              </Button>
+            </>
           )}
         </CardFooter>
       ) : null}

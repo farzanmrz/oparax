@@ -124,6 +124,12 @@ describe("discard", () => {
     });
   });
 
+  test("a failed email can be discarded, so it stops waiting", async () => {
+    setup({ status: "failed" });
+    expect(await discardEmail(owned(), 3)).toBe(true);
+    expect(stored().status).toBe("discarded");
+  });
+
   test("a reply's discard leaves the follow-up alone", async () => {
     setup({ kind: "reply" });
     expect(await discardEmail(owned("reply"), 3)).toBe(true);
