@@ -154,6 +154,7 @@ export async function createBotInbox(
   if (created.ok) {
     // A repeat create answers the inbox that already carries this client id; any other is refused.
     if (created.value.client_id && created.value.client_id !== clientId) {
+      await leaveCreating(bot, "failed", claimedAt);
       return { ok: false, error: "inboxFailed" };
     }
     return { ok: true, address: await adopt(bot, created.value, claimedAt) };

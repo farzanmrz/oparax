@@ -144,6 +144,16 @@ describe("creating the bot's inbox", () => {
     expect(stored().inbox_state).toBe("failed");
   });
 
+  test("an inbox answered under another client id frees the place at once", async () => {
+    setup();
+    createInbox.mockResolvedValue(inbox({ client_id: "oparax-someone-else" }));
+    expect(await createBotInbox(bot() as never, "sam")).toEqual({
+      ok: false,
+      error: "inboxFailed",
+    });
+    expect(stored()).toMatchObject({ inbox_state: "failed", inbox_id: null });
+  });
+
   test("an unclear answer keeps the place held while it is creating", async () => {
     setup();
     createInbox.mockResolvedValue(refused("unclear", 0));
