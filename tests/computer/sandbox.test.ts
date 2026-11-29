@@ -1,9 +1,13 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({}) }));
 vi.mock("@/lib/observability/posthog-server", () => ({ reportServerLog: () => {} }));
 
-const { isRunning, previewToken } = await import("@/lib/computer/sandbox");
+const { isRunning, previewToken, writeState } = await import("@/lib/computer/sandbox");
 
 const NOW = new Date("2026-11-29T12:00:00Z");
 const later = new Date(NOW.getTime() + 60_000).toISOString();
@@ -48,5 +52,27 @@ describe("the preview token", () => {
   test("an unset secret throws", () => {
     vi.stubEnv("BOT_SESSION_SECRET", "");
     expect(() => previewToken("bot-a", 1)).toThrow();
+  });
+});
+
+describe("writing the computer's state files", () => {
+  test("two writes of one file at once both succeed and leave no temporary file", async () => {
+    vi.useRealTimers();
+    const home = mkdtempSync(join(tmpdir(), "oparax-state-"));
+    // The computer's shell, run here with a temporary home.
+    const vm = {
+      runCommand: (cmd: string, args: string[]) =>
+        new Promise((resolve) => {
+          spawn(cmd, args, { env: { ...process.env, HOME: home } }).on("close", (exitCode) =>
+            resolve({ exitCode }),
+          );
+        }),
+    };
+    const writes = Array.from({ length: 8 }, (_, i) =>
+      writeState(vm as never, "config.json", `{"n":${i}}`),
+    );
+    await expect(Promise.all(writes)).resolves.toBeDefined();
+    expect(readFileSync(join(home, ".oparax", "config.json"), "utf8")).toMatch(/^\{"n":\d\}$/);
+    expect(readdirSync(join(home, ".oparax"))).toEqual(["config.json"]);
   });
 });

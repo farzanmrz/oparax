@@ -156,12 +156,13 @@ async function startRuntime(vm: Sandbox, dir: string, deadline: number): Promise
 
 /**
  * Writes one small file under the computer's private state folder, atomically. Only digests,
- * expiry times and the app's origin are ever written; never a secret of the app.
+ * expiry times and the app's origin are ever written; never a secret of the app. Each write has
+ * its own temporary file beside the target, so two writes at once never collide.
  */
 export async function writeState(vm: Sandbox, file: string, content: string): Promise<void> {
   const done = await vm.runCommand("bash", [
     "-c",
-    'umask 077 && p="$HOME/.oparax/$1" && mkdir -p "$(dirname "$p")" && printf %s "$2" > "$p.tmp" && mv -f "$p.tmp" "$p"',
+    'umask 077 && p="$HOME/.oparax/$1" && mkdir -p "$(dirname "$p")" && t=$(mktemp "$p.XXXXXX") && { printf %s "$2" > "$t" && mv -f "$t" "$p" || { rm -f -- "$t"; exit 1; }; }',
     "state",
     file,
     content,
