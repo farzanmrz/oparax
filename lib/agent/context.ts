@@ -1,17 +1,29 @@
 import "server-only";
 
 import {
+  FIRST_EMAIL_OUT,
+  newestAndWaiting,
+  WAITING_EMAILS,
+  WAITING_FOLLOW_UPS,
+  WAITING_PEOPLE,
+} from "@/lib/bots/rows";
+import {
   ANSWERED_REPLY_CHARS,
   DAILY_CAP_USD,
   FIRST_EMAILS_PER_BOT_PER_DAY,
   FOLLOW_UP_DAYS,
   LINKEDIN_PROFILES_PER_DAY,
   MAX_FOLLOW_UPS,
+  STATE_ROWS,
 } from "@/lib/limits";
 import { providerId } from "@/lib/mail/ingest";
 import { readMemory } from "@/lib/memory/memory";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { overCap } from "@/lib/usage/ledger";
+
+const PERSON_COLUMNS = "id, name, role, company, status, email_state, lookup_state, created_at";
+const EMAIL_COLUMNS =
+  "id, person_id, kind, status, held, to_address, subject, sent_at, created_at, in_reply_to";
 
 // What the bot knows, as two system instructions outside the stored history (shared.md S12).
 // Every field sits in a data tag from the shared prompt's <trust> list; text is escaped once, here.
@@ -217,47 +229,98 @@ async function limitsLine(userId: string, botId: string): Promise<string> {
 /** The changing part for a bot's chat: its people, their emails and replies, and today's limits. */
 export async function recordsContext(userId: string, botId: string): Promise<string> {
   const admin = createAdminClient();
-  const [people, emails, replies, followUps, limits] = await Promise.all([
-    admin
-      .from("people")
-      .select("id, name, role, company, status, email_state, lookup_state")
-      .eq("bot_id", botId)
-      .eq("user_id", userId)
-      .neq("status", "skipped")
-      .order("created_at"),
-    admin
-      .from("emails")
-      .select(
-        "id, person_id, kind, status, held, to_address, subject, sent_at, created_at, in_reply_to",
-      )
-      .eq("bot_id", botId)
-      .eq("user_id", userId)
-      .neq("status", "discarded")
-      .order("created_at"),
-    admin
-      .from("inbound_messages")
-      .select("id, ref, person_id, from_address, kind, received_at, text")
-      .eq("bot_id", botId)
-      .eq("user_id", userId)
-      // Only replies: a later bounce or other message never hides what the person wrote.
-      .eq("kind", "reply")
-      .order("received_at", { ascending: false }),
-    admin
-      .from("follow_ups")
-      .select("id, email_id, person_id, due_at, status")
-      .eq("bot_id", botId)
-      .eq("user_id", userId)
-      .in("status", ["scheduled", "drafted"]),
-    limitsLine(userId, botId),
-  ]);
+  // The newest people and emails, so a long-used bot knows its new ones; the people, emails and
+  // follow-ups still waiting load whatever their age (lib/bots/rows.ts).
+  const [people, waitingPeople, emails, waitingEmails, replies, followUps, limits] =
+    await Promise.all([
+      admin
+        .from("people")
+        .select(PERSON_COLUMNS)
+        .eq("bot_id", botId)
+        .eq("user_id", userId)
+        .neq("status", "skipped")
+        .order("created_at", { ascending: false })
+        .limit(STATE_ROWS),
+      admin
+        .from("people")
+        .select(`${PERSON_COLUMNS}, out:emails!left(id)`)
+        .eq("bot_id", botId)
+        .eq("user_id", userId)
+        .in("status", WAITING_PEOPLE)
+        .eq("out.kind", "first")
+        .in("out.status", FIRST_EMAIL_OUT)
+        .is("out", null),
+      admin
+        .from("emails")
+        .select(EMAIL_COLUMNS)
+        .eq("bot_id", botId)
+        .eq("user_id", userId)
+        .neq("status", "discarded")
+        .order("created_at", { ascending: false })
+        .limit(STATE_ROWS),
+      admin
+        .from("emails")
+        .select(EMAIL_COLUMNS)
+        .eq("bot_id", botId)
+        .eq("user_id", userId)
+        .in("status", WAITING_EMAILS),
+      admin
+        .from("inbound_messages")
+        .select("id, ref, person_id, from_address, kind, received_at, text")
+        .eq("bot_id", botId)
+        .eq("user_id", userId)
+        // Only replies: a later bounce or other message never hides what the person wrote.
+        .eq("kind", "reply")
+        .order("received_at", { ascending: false }),
+      admin
+        .from("follow_ups")
+        .select("id, email_id, person_id, due_at, status")
+        .eq("bot_id", botId)
+        .eq("user_id", userId)
+        .in("status", WAITING_FOLLOW_UPS),
+      limitsLine(userId, botId),
+    ]);
   if (people.error) fail("people", people.error);
+  if (waitingPeople.error) fail("waiting people", waitingPeople.error);
   if (emails.error) fail("emails", emails.error);
+  if (waitingEmails.error) fail("waiting emails", waitingEmails.error);
   if (replies.error) fail("replies", replies.error);
   if (followUps.error) fail("follow-ups", followUps.error);
 
+  // The people the waiting emails and follow-ups name load too.
+  const loaded = new Set([...people.data, ...waitingPeople.data].map((person) => person.id));
+  const named = [
+    ...new Set(
+      [...waitingEmails.data, ...followUps.data]
+        .map((row) => row.person_id)
+        .filter((id) => !loaded.has(id)),
+    ),
+  ];
+  let namedPeople: typeof people.data = [];
+  if (named.length > 0) {
+    const { data, error } = await admin
+      .from("people")
+      .select(PERSON_COLUMNS)
+      .eq("bot_id", botId)
+      .eq("user_id", userId)
+      .in("id", named);
+    if (error) fail("named people", error);
+    namedPeople = data;
+  }
+  const allPeople = newestAndWaiting(
+    [people.data, waitingPeople.data, namedPeople],
+    (person) => person.id,
+    (person) => person.created_at,
+  );
+  const allEmails = newestAndWaiting(
+    [emails.data, waitingEmails.data],
+    (email) => email.id,
+    (email) => email.created_at,
+  );
+
   return [
     "<records>",
-    ...personLines(botId, people.data, emails.data, replies.data),
+    ...personLines(botId, allPeople, allEmails, replies.data),
     ...followUps.data.map((followUp) =>
       tag("follow_up", {
         id: followUp.id,

@@ -50,7 +50,8 @@ describe("a long-used bot's chat state", () => {
         text: "Reply",
         kind: "reply",
         received_at: at(minute),
-        seen_at: null,
+        // Read long ago, all but the oldest.
+        seen_at: minute === 1 ? null : at(minute),
       });
     }
     const state = await readBotState({
@@ -63,9 +64,101 @@ describe("a long-used bot's chat state", () => {
     expect(emailIds[0]).toBe("e-0");
     expect(emailIds.at(-1)).toBe(`e-${count}`);
     expect(emailIds).toHaveLength(STATE_ROWS + 1);
+    // The newest replies, and the oldest one too because it is still unseen.
     const refs = state.replies.map((row) => row.ref);
-    expect(refs).toHaveLength(STATE_ROWS);
+    expect(refs).toHaveLength(STATE_ROWS + 1);
     expect(refs.at(-1)).toBe(`r-${count}`);
-    expect(refs[0]).toBe(`r-${count - STATE_ROWS + 1}`);
+    expect(refs[0]).toBe("r-1");
+    expect(refs[1]).toBe(`r-${count - STATE_ROWS + 1}`);
+  });
+});
+
+describe("a long-used bot's people, follow-ups and messages", () => {
+  function person(minute: number, patch: Row = {}): Row {
+    return {
+      id: `p-${minute}`,
+      bot_id: BOT,
+      user_id: USER,
+      name: `Person ${minute}`,
+      role: "CEO",
+      company: "Acme",
+      evidence: [],
+      status: "saved",
+      email_state: "found",
+      lookup_state: "none",
+      created_at: at(minute),
+      ...patch,
+    };
+  }
+
+  test("the newest load, with every one still waiting and the people waiting rows name", async () => {
+    for (const table of ["people", "emails", "follow_ups", "inbound_messages"]) {
+      db.rows(table).length = 0;
+    }
+    const count = STATE_ROWS + 50;
+    // Every person was emailed, except: p-1 is shown, p-2 is saved with no email yet, p-3 has an
+    // old failed email, p-4 has an old scheduled follow-up, p-5 an old unseen bounce.
+    for (let minute = 1; minute <= count; minute++) {
+      db.rows("people").push(person(minute, minute === 1 ? { status: "shown" } : {}));
+      if (minute === 1 || minute === 2) continue;
+      db.rows("emails").push(
+        email(minute, {
+          id: `e-${minute}`,
+          person_id: `p-${minute}`,
+          status: minute === 3 ? "failed" : "sent",
+        }),
+      );
+      db.rows("follow_ups").push({
+        id: `f-${minute}`,
+        bot_id: BOT,
+        person_id: `p-${minute}`,
+        email_id: `e-${minute}`,
+        due_at: at(minute + 5000),
+        status: minute === 4 ? "scheduled" : "sent",
+        cancel_reason: null,
+        created_at: at(minute),
+      });
+    }
+    // Messages the chat does not show never push out the ones it does.
+    for (let minute = 1; minute <= count; minute++) {
+      db.rows("inbound_messages").push({
+        ref: `o-${minute}`,
+        bot_id: BOT,
+        user_id: USER,
+        person_id: null,
+        from_address: "news@shop.com",
+        subject: "Sale",
+        text: "Sale",
+        kind: "other",
+        received_at: at(count + minute),
+        seen_at: null,
+      });
+    }
+    db.rows("inbound_messages").push({
+      ref: "b-5",
+      bot_id: BOT,
+      user_id: USER,
+      person_id: "p-5",
+      from_address: "mailer-daemon@acme.com",
+      subject: "Undelivered",
+      text: "",
+      kind: "bounce",
+      received_at: at(5),
+      seen_at: null,
+    });
+    const state = await readBotState({
+      user: { id: USER },
+      supabase: db.client,
+      bot: { id: BOT, user_id: USER, open_interactions: [] },
+    } as never);
+
+    const ids = state.people.map((row) => row.id);
+    expect(ids.slice(0, 5)).toEqual(["p-1", "p-2", "p-3", "p-4", "p-5"]);
+    expect(ids.at(-1)).toBe(`p-${count}`);
+    expect(ids).toHaveLength(STATE_ROWS + 5);
+    const followUps = state.followUps.map((row) => row.id);
+    expect(followUps[0]).toBe("f-4");
+    expect(followUps).toHaveLength(STATE_ROWS + 1);
+    expect(state.replies.map((row) => row.ref)).toEqual(["b-5"]);
   });
 });

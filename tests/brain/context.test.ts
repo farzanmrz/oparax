@@ -234,3 +234,61 @@ describe("what a follow-up session reads", () => {
     expect(older.slice(0, older.indexOf("</reply>")).length).toBeLessThan(500);
   });
 });
+
+describe("what a long-used bot knows of its records", () => {
+  test("its newest people and emails, every one still waiting, and the people those name", async () => {
+    const { STATE_ROWS } = await import("@/lib/limits");
+    const at = (minute: number) => new Date(Date.UTC(2026, 9, 1) + minute * 60_000).toISOString();
+    db.rows("people").length = 0;
+    db.rows("inbound_messages").length = 0;
+    const count = STATE_ROWS + 50;
+    // Every person was emailed except p-1 (shown) and p-2 (saved, nothing written yet); p-3's old
+    // first email failed and p-4 has an old drafted follow-up.
+    for (let minute = 1; minute <= count; minute++) {
+      db.rows("people").push({
+        id: `p-${minute}`,
+        bot_id: BOT,
+        user_id: USER,
+        name: `Person ${minute}`,
+        role: "CEO",
+        company: "Acme",
+        status: minute === 1 ? "shown" : "saved",
+        email_state: "found",
+        lookup_state: "none",
+        created_at: at(minute),
+      });
+      if (minute <= 2) continue;
+      db.rows("emails").push({
+        id: `e-${minute}`,
+        bot_id: BOT,
+        user_id: USER,
+        person_id: `p-${minute}`,
+        kind: "first",
+        status: minute === 3 ? "failed" : "sent",
+        held: null,
+        to_address: "x@acme.com",
+        subject: `Hi ${minute}`,
+        sent_at: at(minute),
+        created_at: at(minute),
+        in_reply_to: null,
+      });
+    }
+    db.rows("follow_ups").push({
+      id: "f-4",
+      bot_id: BOT,
+      user_id: USER,
+      person_id: "p-4",
+      email_id: "e-4",
+      due_at: at(9000),
+      status: "drafted",
+    });
+    const text = await recordsContext(USER, BOT);
+    for (const id of ["p-1", "p-2", "p-3", "p-4", `p-${count}`]) {
+      expect(text).toContain(`<person id="${id}"`);
+    }
+    expect(text).not.toContain('<person id="p-5"');
+    expect(text).toContain('id="e-3"');
+    expect(text).not.toContain('id="e-5"');
+    expect(text.indexOf('<person id="p-1"')).toBeLessThan(text.indexOf(`<person id="p-${count}"`));
+  });
+});

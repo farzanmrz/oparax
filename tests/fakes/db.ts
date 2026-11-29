@@ -101,6 +101,9 @@ function orFilter(text: string): (row: Row) => boolean {
   return (row) => terms.some((check) => check(row));
 }
 
+/** The foreign key a left embed joins on, as `child.parent`. */
+const FOREIGN_KEYS: Record<string, string> = { "emails.people": "person_id" };
+
 export type FakeDb = ReturnType<typeof fakeDb>;
 
 export function fakeDb(
@@ -142,6 +145,18 @@ export function fakeDb(
     const filters: ((row: Row) => boolean)[] = [];
     let order: { column: string; ascending: boolean } | null = null;
     let limit: number | null = null;
+
+    // Left-joined embeds named in the select (`alias:table!left(...)`): filters on `alias.column`
+    // narrow the joined rows, and `.is(alias, null)` keeps the rows with none (an anti-join).
+    const embeds: Record<string, { table: string; filters: ((row: Row) => boolean)[] }> = {};
+    const joined = (alias: string, parent: Row) => {
+      const embed = embeds[alias];
+      const key = FOREIGN_KEYS[`${embed.table}.${table}`];
+      if (!key) throw new Error(`fake db: no join from ${table} to ${embed.table}`);
+      return rows(embed.table).filter(
+        (child) => child[key] === parent.id && embed.filters.every((check) => check(child)),
+      );
+    };
 
     const matching = () => rows(table).filter((row) => filters.every((check) => check(row)));
 
@@ -213,12 +228,22 @@ export function fakeDb(
     }
 
     const where = (column: string, op: string, arg: unknown) => {
-      filters.push((row) => test(op, row[column], arg));
+      const [alias, inner] = column.split(".");
+      if (inner && embeds[alias]) {
+        embeds[alias].filters.push((row) => test(op, row[inner], arg));
+      } else if (embeds[column] && op === "is" && arg === null) {
+        filters.push((row) => joined(column, row).length === 0);
+      } else {
+        filters.push((row) => test(op, row[column], arg));
+      }
       return builder;
     };
 
     const builder = {
-      select(_columns?: string, opts?: { count?: string; head?: boolean }) {
+      select(columns?: string, opts?: { count?: string; head?: boolean }) {
+        for (const [, alias, embedded] of (columns ?? "").matchAll(/(\w+):(\w+)!left\(/g)) {
+          embeds[alias] = { table: embedded, filters: [] };
+        }
         if (op !== "select") returning = true;
         countMode = !!opts?.count;
         head = !!opts?.head;
