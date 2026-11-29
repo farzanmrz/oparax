@@ -8,9 +8,13 @@ const listMessages = vi.fn();
 const updateDisplayName = vi.fn();
 const getMessage = vi.fn();
 const track = vi.fn();
+const reportServerLog = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
 vi.mock("@/lib/analytics/events", () => ({ track: (...a: unknown[]) => track(...a) }));
+vi.mock("@/lib/observability/posthog-server", () => ({
+  reportServerLog: (...a: unknown[]) => reportServerLog(...a),
+}));
 vi.mock("@/lib/mail/agentmail", () => ({
   sendMessage: (...a: unknown[]) => sendMessage(...a),
   replyToMessage: (...a: unknown[]) => replyToMessage(...a),
@@ -140,6 +144,7 @@ beforeEach(() => {
     updateDisplayName,
     getMessage,
     track,
+    reportServerLog,
   ]) {
     fn.mockReset();
   }
@@ -709,5 +714,19 @@ describe("a reply that arrived before the send's thread was stored", () => {
     expect(await sendEmail(input)).toEqual({ ok: true });
     expect(db.find("inbound_messages", "in-spam")?.kind).toBe("other");
     expect(db.rpc.mock.calls.map(([name]) => name)).not.toContain("sb_cancel_follow_up");
+  });
+
+  test("the early-reply read failing after delivery still answers sent", async () => {
+    setup();
+    early("in-colleague", NOW.toISOString());
+    getMessage.mockRejectedValue(new Error("network down"));
+    sendMessage.mockResolvedValue(sent());
+    expect(await sendEmail(input)).toEqual({ ok: true });
+    expect(stored().status).toBe("sent");
+    expect(reportServerLog).toHaveBeenCalledWith(
+      "send: early replies step failed",
+      expect.objectContaining({ scope: "mail" }),
+      { distinctId: USER },
+    );
   });
 });

@@ -124,7 +124,15 @@ async function finish(
     p_follow_up_days: FOLLOW_UP_DAYS,
   });
   if (error) fail("finish", error);
-  await adoptEarlyReplies(bot, email, sent.thread_id);
+  // The email has gone out: a failure here is reported and never turns it into an error or stops
+  // the bot's other held and unconfirmed emails.
+  await adoptEarlyReplies(bot, email, sent.thread_id).catch((failure) =>
+    reportServerLog(
+      "send: early replies step failed",
+      { error: failure, scope: "mail" },
+      { distinctId: bot.user_id },
+    ),
+  );
 }
 
 /**
