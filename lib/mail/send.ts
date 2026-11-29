@@ -18,7 +18,7 @@ import {
   sendMessage,
   updateDisplayName,
 } from "@/lib/mail/agentmail";
-import { discardUnlinkedFollowUps, genuineMessage, providerId } from "@/lib/mail/ingest";
+import { addressOf, discardUnlinkedFollowUps, genuineMessage, providerId } from "@/lib/mail/ingest";
 import { reportServerLog } from "@/lib/observability/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
@@ -419,7 +419,16 @@ async function findInSentMail(
     });
     if (!page.ok) return "unknown";
     for (const message of page.value.messages) {
-      const headers = Object.entries(message.headers ?? {});
+      let headers = Object.entries(message.headers ?? {});
+      // A listed send to this recipient without its headers may be this attempt: it is read in
+      // full, and one whose headers cannot be read leaves the send unconfirmed.
+      if (headers.length === 0) {
+        const to = email.to_address.toLowerCase();
+        if (!(message.to ?? []).some((address) => addressOf(address) === to)) continue;
+        const full = await getMessage(bot.inbox_id ?? "", message.message_id);
+        headers = full.ok ? Object.entries(full.value.headers ?? {}) : [];
+        if (headers.length === 0) return "unknown";
+      }
       const found = headers.some(
         ([name, value]) =>
           name.toLowerCase() === ATTEMPT_HEADER.toLowerCase() && value === email.attempt,

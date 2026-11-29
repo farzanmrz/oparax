@@ -439,6 +439,27 @@ describe("settling an unconfirmed email", () => {
     expect(stored()).toMatchObject({ status: "sent", sent_at: "2026-11-29T11:00:00Z" });
   });
 
+  test("a listed send to the recipient without headers is read in full before anything fails", async () => {
+    const row = unconfirmed("2026-11-27T11:00:00Z");
+    setup({ email: row });
+    const bare = { message_id: "m-c", thread_id: "thr", to: ["Jane <jane@acme.com>"] };
+    listMessages.mockResolvedValue({
+      ok: true,
+      value: { messages: [bare], next_page_token: null },
+    });
+    getMessage.mockResolvedValueOnce({
+      ok: true,
+      value: { ...bare, headers: { "X-Oparax-Attempt": ATTEMPT } },
+    });
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(stored()).toMatchObject({ status: "sent", provider_message_id: "m-c" });
+
+    setup({ email: unconfirmed("2026-11-27T11:00:00Z") });
+    getMessage.mockResolvedValueOnce(refused("unclear", 500));
+    await settleUnconfirmed(bot() as never, stored() as never);
+    expect(stored().status).toBe("unconfirmed");
+  });
+
   test("an incomplete listing changes nothing", async () => {
     const row = unconfirmed("2026-11-27T11:00:00Z");
     setup({ email: row });

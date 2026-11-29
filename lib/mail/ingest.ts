@@ -46,7 +46,7 @@ export function genuineMessage(bot: Bot, message: Message): boolean {
 }
 
 /** The bare address of `Name <user@host>` or `user@host`, lowercased. */
-function addressOf(from: string): string {
+export function addressOf(from: string): string {
   const inBrackets = from.match(/<([^<>\s]+@[^<>\s]+)>/);
   return (inBrackets?.[1] ?? from).trim().toLowerCase().slice(0, 320);
 }
