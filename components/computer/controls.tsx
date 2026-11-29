@@ -100,9 +100,16 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
     const result = await postJson(`/api/bots/${botId}/computer/control`, { take, epoch });
     setPending(false);
     if (!result.ok && result.error === "stale") {
-      // Another tab moved control since this one opened: start again from the latest state.
+      // Another tab moved control since this one opened. Only the latest epoch is read, through
+      // the read-only state route, so an old tab never starts or extends the computer; the line
+      // stays until the owner presses again.
+      const response = await fetch(`/api/bots/${botId}/state`, { cache: "no-store" }).catch(
+        () => null,
+      );
+      const latest = response?.ok ? ((await response.json()) as BotState) : null;
+      if (latest) setEpoch(latest.computer?.epoch ?? 0);
       setNote(codes.stale);
-      await open();
+      void refresh();
       return;
     }
     show(result, take ? "control" : "observe");
