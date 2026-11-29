@@ -1,6 +1,6 @@
 import "server-only";
 
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { type NetworkPolicy, Sandbox } from "@vercel/sandbox";
 import { appOrigin } from "@/lib/agent/ticket";
 import { track } from "@/lib/analytics/events";
@@ -25,6 +25,8 @@ const MINUTE = 60_000;
 /** A cold computer installs its packages and browser first; that has to fit inside one tool call. */
 const START_WAIT_MS = 240_000;
 const POLL_MS = 2_000;
+/** Longer than a whole start, so a live starter never loses its claim to a waiting caller. */
+const START_CLAIM_SECONDS = 360;
 
 // The computer reaches the public web only: never this platform's private, loopback or link-local
 // ranges. The browser's own navigation policy (runtime/driver.ts) refuses the same hosts.
@@ -193,9 +195,17 @@ export async function reachComputer(bot: BotRef): Promise<Reached> {
     track("cap_reached", { limit: "spend" }, bot.user_id);
     return { ok: false, error: "capReached" };
   }
-  const row = await readRow(bot.id);
-  const wasRunning = isRunning(row);
-  if (!wasRunning) await writeRow(bot, { status: "starting" });
+  let wasRunning = isRunning(await readRow(bot.id));
+  // Claim or wait: one caller starts a sleeping computer; the others wait for its claim, then find
+  // it running. Only the holder may stop the machine or mark it failed, so a second caller's
+  // failure never shuts down or fails the computer the first one is using.
+  let holder: string | null = null;
+  if (!wasRunning) {
+    holder = await claimStart(bot.id);
+    if (!holder) return { ok: false, error: "computerFailed" };
+    wasRunning = isRunning(await readRow(bot.id));
+    if (!wasRunning) await writeRow(bot, { status: "starting" });
+  }
   let vm: Sandbox | null = null;
   try {
     vm = await Sandbox.getOrCreate({
@@ -267,11 +277,38 @@ export async function reachComputer(bot: BotRef): Promise<Reached> {
       },
     );
     // A machine this call started is shut down so a failed start stops costing; one that was
-    // already running is someone else's and keeps running. A failed stop still answers the start.
-    if (!wasRunning && vm) await vm.stop().catch(() => {});
-    await writeRow(bot, { status: "failed" });
+    // already running, or that another caller has since made ready, keeps running. A failed stop
+    // still answers the start.
+    if (holder && !isRunning(await readRow(bot.id).catch(() => null))) {
+      if (!wasRunning && vm) await vm.stop().catch(() => {});
+      await writeRow(bot, { status: "failed" });
+    }
     return { ok: false, error: "computerFailed" };
+  } finally {
+    if (holder) await releaseStart(bot.id, holder);
   }
+}
+
+/** The start claim's id once held, or null when another start held it for the whole wait. */
+async function claimStart(botId: string): Promise<string | null> {
+  const holder = randomUUID();
+  const deadline = Date.now() + START_WAIT_MS;
+  for (;;) {
+    const { data, error } = await createAdminClient().rpc("sb_claim_run", {
+      p_job: `computer:${botId}`,
+      p_run_id: holder,
+      p_ttl_seconds: START_CLAIM_SECONDS,
+    });
+    if (error) throw new Error(`computer: start claim failed: ${error.message}`);
+    if (data) return holder;
+    if (Date.now() >= deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+}
+
+async function releaseStart(botId: string, holder: string): Promise<void> {
+  // A release that fails leaves the claim to expire on its own.
+  await createAdminClient().rpc("sb_release_run", { p_job: `computer:${botId}`, p_run_id: holder });
 }
 
 /**

@@ -39,6 +39,7 @@ beforeEach(() => {
     stop,
   });
   db = fakeDb({ tables: { computers: [] } });
+  db.on("sb_claim_run", () => true);
 });
 
 afterEach(() => {
@@ -68,6 +69,44 @@ describe("starting the computer", () => {
     });
     await reachComputer({ id: BOT, user_id: USER });
     expect(stop).not.toHaveBeenCalled();
+    expect(db.rows("computers")[0]).toMatchObject({ status: "ready" });
+  });
+
+  test("a second caller's failure never stops or fails the first one's computer", async () => {
+    // The first caller holds the start claim and makes the computer ready while this one waits.
+    let calls = 0;
+    db.on("sb_claim_run", () => {
+      calls += 1;
+      if (calls === 1) {
+        db.rows("computers").push({
+          bot_id: BOT,
+          user_id: USER,
+          status: "ready",
+          granted_until: new Date(NOW.getTime() + 10 * 60_000).toISOString(),
+        });
+        return false;
+      }
+      return true;
+    });
+    const reached = reachComputer({ id: BOT, user_id: USER });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await reached).toEqual({ ok: false, error: "computerFailed" });
+    expect(stop).not.toHaveBeenCalled();
+    expect(db.rows("computers")[0]).toMatchObject({ status: "ready" });
+    expect(db.rpc.mock.calls.map(([name]) => name)).toEqual([
+      "sb_claim_run",
+      "sb_claim_run",
+      "sb_release_run",
+    ]);
+  });
+
+  test("a caller that never gets the claim neither starts nor fails the computer", async () => {
+    db.on("sb_claim_run", () => false);
+    const reached = reachComputer({ id: BOT, user_id: USER });
+    await vi.advanceTimersByTimeAsync(242_000);
+    expect(await reached).toEqual({ ok: false, error: "computerFailed" });
+    expect(getOrCreate).not.toHaveBeenCalled();
+    expect(db.rows("computers")).toEqual([]);
   });
 
   test("at the daily cap the computer is neither started nor extended", async () => {
