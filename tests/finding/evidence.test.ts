@@ -42,6 +42,19 @@ describe("the evidence check", () => {
     });
   });
 
+  test("a quote trimmed past the word former still fails", () => {
+    const page = "News\nFormer CEO Jane Doe of Acme spoke at the event.";
+    expect(checkEvidence(page, { ...jane, quote: "CEO Jane Doe of Acme" })).toEqual({
+      ok: false,
+      reason: "name_role_apart",
+    });
+  });
+
+  test("a current role after an unrelated earlier sentence still passes", () => {
+    const page = "Our former office closed in 2020. CEO Jane Doe of Acme now leads from Lisbon.";
+    expect(checkEvidence(page, { ...jane, quote: "CEO Jane Doe of Acme" }).ok).toBe(true);
+  });
+
   test("a neighbour holding the role is not this person", () => {
     const page = "Jane Doe and Bob Smith, CTO of Acme, spoke at the event.";
     expect(

@@ -71,12 +71,17 @@ export function identityOf(name: string, company: string): string {
   return `${words(company).join(" ")}/${words(name).join(" ")}`;
 }
 
-/** The name's character span when the quote attributes the role to it, else null. */
+/**
+ * The name's character span when the quote attributes the role to it, else null. `lead` is the
+ * page's own words just before the quote in the same sentence, so a trimmed quote cannot drop
+ * the word that makes the role a former one.
+ */
 function attribution(
   quote: string,
   name: string[],
   role: string[],
   company: string[],
+  lead: string[] = [],
 ): Span | null {
   const toks = tokens(quote);
   const values = toks.map((t) => t.value);
@@ -102,7 +107,7 @@ function attribution(
         if (apart) continue;
         const first = anchors[0][0];
         const last = anchors[anchors.length - 1][1] - 1;
-        const prefix = values.slice(Math.max(0, first - 4), first).join(" ");
+        const prefix = [...lead, ...values.slice(0, first)].slice(-4).join(" ");
         if (PAST.test(`${prefix} ${quote.slice(toks[first].start, toks[last].end)}`)) continue;
         return [toks[p].start, toks[p + name.length - 1].end];
       }
@@ -163,20 +168,32 @@ export function checkEvidence(pageText: string, claim: Claim): Checked {
   if (name.length < 2 || role.length === 0 || company.length === 0) {
     return { ok: false, reason: "name_role_apart" };
   }
-  if (!attribution(quote, name, role, company)) return { ok: false, reason: "name_role_apart" };
+  // The passage is the one block of the page's text that holds the quote; the words before the
+  // quote in its sentence are read with it.
+  const passage = pageText
+    .split(/\n+/)
+    .map(squash)
+    .find((block) => block.toLowerCase().includes(quote.toLowerCase()));
+  const at = passage ? passage.toLowerCase().indexOf(quote.toLowerCase()) : -1;
+  const lead = passage
+    ? words(
+        passage
+          .slice(0, at)
+          .split(/[.!?]\s/)
+          .at(-1) ?? "",
+      )
+    : [];
+  if (!attribution(quote, name, role, company, lead)) {
+    return { ok: false, reason: "name_role_apart" };
+  }
   if (starts(words(page), company).length === 0) {
     return { ok: false, reason: "employer_not_on_page" };
   }
   if (!claim.email) return { ok: true, quote, email: null };
 
-  // The address must sit in the same passage as the quote: one block of the page's text.
-  const passage = pageText
-    .split(/\n+/)
-    .map(squash)
-    .find((block) => block.toLowerCase().includes(quote.toLowerCase()));
+  // The address must sit in the same passage as the quote.
   if (!passage) return { ok: true, quote, email: null };
-  const at = passage.toLowerCase().indexOf(quote.toLowerCase());
-  const span = attribution(passage.slice(at, at + quote.length), name, role, company);
+  const span = attribution(passage.slice(at, at + quote.length), name, role, company, lead);
   if (!span) return { ok: true, quote, email: null };
   const allowed = new Set([...CONNECTORS, ...CONTACT, ...name, ...role, ...company]);
   const email = keptEmail(passage, [at + span[0], at + span[1]], claim.email, name, allowed);
