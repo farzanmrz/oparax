@@ -269,6 +269,21 @@ export async function reachComputer(bot: BotRef): Promise<Reached> {
   }
 }
 
+/**
+ * The computer only while it already runs, for handing control back: no cap check, no start and
+ * no extension, so a closing tab never keeps a computer awake. Null when it is asleep.
+ */
+export async function runningComputer(
+  bot: BotRef,
+): Promise<{ vm: Sandbox; endpoint: string } | null> {
+  const row = await readRow(bot.id);
+  if (!isRunning(row) || !row?.endpoint) return null;
+  const vm = await Sandbox.get({ name: computerName(bot.id), resume: false });
+  // A stopped sandbox would resume on the next command, so it is checked first.
+  if (vm.status !== "running" || (vm.expiresAt?.getTime() ?? 0) < Date.now() + 10_000) return null;
+  return { vm, endpoint: row.endpoint };
+}
+
 /** S14: makes sure the bot's computer runs, within the daily cap. */
 export async function ensureComputer(
   bot: BotRef,
