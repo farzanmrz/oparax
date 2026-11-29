@@ -1,7 +1,7 @@
 import { Blocks, Lock, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { Stage } from "@/components/one/stage";
-import { NewBotButton, RailLink, RailSheet } from "@/components/shell/roster";
+import { NewBotButton, RailLink, RailSheet, RosterRefresh } from "@/components/shell/roster";
 import { SettingsDialog } from "@/components/shell/settings-dialog";
 import type { RosterBot } from "@/lib/bots/read";
 import { landingContent } from "@/lib/landing/content";
@@ -41,6 +41,7 @@ export function AppShell({
   const rail = <Rail account={account} bots={bots} />;
   return (
     <Stage light={0}>
+      <RosterRefresh />
       <aside
         aria-label={copy.rail}
         className="fixed inset-y-0 left-0 z-20 hidden w-[72px] flex-col border-r border-line bg-[var(--rail)] desk:flex min-[1100px]:w-[300px]"

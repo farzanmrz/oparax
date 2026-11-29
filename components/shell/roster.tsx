@@ -4,6 +4,7 @@ import { PanelLeft, Plus } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
+import { useRosterRefresh } from "@/components/chat/hooks";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
@@ -148,4 +149,10 @@ function isCreated(body: unknown): body is { ok: true; id: string } {
 
 function isError(body: unknown): body is { ok: false; error: string } {
   return typeof body === "object" && body !== null && "error" in body;
+}
+
+/** Keeps the server-rendered roster current on every signed-in page. */
+export function RosterRefresh() {
+  useRosterRefresh();
+  return null;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { BotState } from "@/lib/bots/state";
 import { IDLE_POLL_SECONDS } from "@/lib/limits";
@@ -23,6 +24,36 @@ export function useOpenHooks(): void {
       fetch(path, { method: "POST", keepalive: true }).catch(() => {});
     }
   }, []);
+}
+
+/**
+ * What makes the roster show a bot as waiting (lib/bots/read.ts): its open requests, its drafts,
+ * and a timed email that failed or is unconfirmed. A change in it means the roster is out of date.
+ */
+export function waitingKey(state: BotState): string {
+  const emails = state.emails.filter(
+    (email) =>
+      email.status === "draft" ||
+      (email.origin === "timer" && (email.status === "failed" || email.status === "unconfirmed")),
+  );
+  return [
+    ...state.bot.openInteractions.map((item) => item.id),
+    ...emails.map((email) => email.id),
+  ].join(",");
+}
+
+/**
+ * The roster is rendered on the server with the signed-in layout, so it is refreshed while the page
+ * is visible: every IDLE_POLL_SECONDS, which also brings other bots up to date.
+ */
+export function useRosterRefresh(): void {
+  const router = useRouter();
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") router.refresh();
+    }, IDLE_POLL_SECONDS * 1000);
+    return () => clearInterval(timer);
+  }, [router]);
 }
 
 export type Posted = { ok: true; [key: string]: unknown } | { ok: false; error: string };
@@ -64,6 +95,16 @@ export function useBotState(initial: BotState) {
       inFlight.current = false;
     }
   }, [botId]);
+
+  // The open bot's roster row is refreshed at once when what makes it wait changes.
+  const router = useRouter();
+  const waiting = waitingKey(state);
+  const shownWaiting = useRef(waiting);
+  useEffect(() => {
+    if (shownWaiting.current === waiting) return;
+    shownWaiting.current = waiting;
+    router.refresh();
+  }, [waiting, router]);
 
   const pending =
     state.bot.state === "working" ||
