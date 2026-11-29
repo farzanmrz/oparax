@@ -51,7 +51,7 @@ export async function showPerson(
   // and the address it supersedes change in one conditional write, so a Save landing between
   // two writes can never keep an address the new evidence does not support.
   if (error?.code !== "23505") fail("insert", error);
-  const refresh = (patch: typeof fields | (typeof fields & typeof dropped)) =>
+  const refresh = (patch: Partial<Tables<"people">>) =>
     admin
       .from("people")
       .update(patch)
