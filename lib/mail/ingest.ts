@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 import { track } from "@/lib/analytics/events";
 import { getMessage, listMessages, type Message, type MessageItem } from "@/lib/mail/agentmail";
+import { reportServerLog } from "@/lib/observability/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
 
@@ -326,6 +327,18 @@ export async function syncBotInbox(bot: Bot): Promise<boolean> {
   fresh.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
   for (const item of fresh) {
     const full = await getMessage(bot.inbox_id, item.message_id);
+    // One listed message the provider no longer finds would fail every sync, and an unfinished
+    // sync blocks the bot's delivery; it is skipped and reported. Any other failure stops here.
+    if (!full.ok && full.status === 404) {
+      reportServerLog(
+        "ingest: a listed message was not found",
+        { scope: "mail" },
+        {
+          distinctId: bot.user_id,
+        },
+      );
+      continue;
+    }
     if (!full.ok) return false;
     await ingestMessage(full.value);
   }

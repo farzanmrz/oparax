@@ -8,6 +8,10 @@ const track = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
 vi.mock("@/lib/analytics/events", () => ({ track: (...a: unknown[]) => track(...a) }));
+const reportServerLog = vi.fn();
+vi.mock("@/lib/observability/posthog-server", () => ({
+  reportServerLog: (...a: unknown[]) => reportServerLog(...a),
+}));
 vi.mock("@/lib/mail/agentmail", () => ({
   getMessage: (...a: unknown[]) => getMessage(...a),
   listMessages: (...a: unknown[]) => listMessages(...a),
@@ -308,6 +312,27 @@ describe("the inbox sync", () => {
         .map((row) => row.id)
         .sort(),
     ).toEqual(["m1", "m2", "m3"]);
+  });
+
+  test("one message the provider no longer finds is skipped and reported; the rest are stored", async () => {
+    serve();
+    getMessage.mockImplementation(async (_inbox: string, id: string) =>
+      id === "m2"
+        ? { ok: false, kind: "definite", status: 404, code: "not_found" }
+        : {
+            ok: true,
+            value: message({ ...mailbox.find((m) => m.message_id === id), from: "jane@acme.com" }),
+          },
+    );
+    expect(await syncBotInbox(readyBot)).toBe(true);
+    expect(stored().map((row) => row.id)).toEqual(["m1", "m3"]);
+    expect(reportServerLog).toHaveBeenCalledTimes(1);
+  });
+
+  test("any other failure to read a message still leaves the sync unfinished", async () => {
+    serve();
+    getMessage.mockResolvedValue({ ok: false, kind: "unclear", status: 500, code: null });
+    expect(await syncBotInbox(readyBot)).toBe(false);
   });
 
   test("with no follow-up waiting the sync starts after the newest stored message", async () => {
