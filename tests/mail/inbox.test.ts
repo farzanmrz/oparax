@@ -196,4 +196,23 @@ describe("a bot left creating", () => {
     expect(await settleCreating(row as never)).toBe("pending");
     expect(stored().inbox_state).toBe("creating");
   });
+
+  test("a late release of an older attempt does not free a newer claim", async () => {
+    const old = creating(121);
+    setup({ ...old, inbox_claimed_at: NOW.toISOString() });
+    findInboxByClientId.mockResolvedValue({ ok: true, value: null });
+    await settleCreating(old as never);
+    expect(stored()).toMatchObject({
+      inbox_state: "creating",
+      inbox_claimed_at: NOW.toISOString(),
+    });
+  });
+
+  test("a late adoption of an older attempt does not overwrite a newer claim", async () => {
+    const old = creating(30);
+    setup({ ...old, inbox_claimed_at: NOW.toISOString() });
+    findInboxByClientId.mockResolvedValue(inbox());
+    await settleCreating(old as never);
+    expect(stored().inbox_state).toBe("creating");
+  });
 });

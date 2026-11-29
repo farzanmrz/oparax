@@ -37,20 +37,29 @@ function fail(what: string, error: { message: string } | null): never {
   throw new Error(`inbox: ${what} failed: ${error?.message ?? "no row"}`);
 }
 
-/** Moves a bot out of `creating`, only while it is still there. */
-async function leaveCreating(bot: Bot, to: "none" | "failed"): Promise<void> {
-  const { error } = await createAdminClient()
+/**
+ * Moves a bot out of `creating`, only while the claim being settled (`claimedAt`, as read) is still
+ * the bot's, so a late answer to an older attempt never frees a newer claim.
+ */
+async function leaveCreating(bot: Bot, to: "none" | "failed", claimedAt: string | null) {
+  const query = createAdminClient()
     .from("bots")
     .update({ inbox_state: to })
     .eq("id", bot.id)
     .eq("user_id", bot.user_id)
     .eq("inbox_state", "creating");
+  const { error } = await (claimedAt
+    ? query.eq("inbox_claimed_at", claimedAt)
+    : query.is("inbox_claimed_at", null));
   if (error) fail("release", error);
 }
 
-/** The inbox exists at AgentMail and carries this bot's client id: store it and finish setup. */
-async function adopt(bot: Bot, inbox: Inbox): Promise<string> {
-  const { data, error } = await createAdminClient()
+/**
+ * The inbox exists at AgentMail and carries this bot's client id: store it and finish setup, only
+ * while the claim being settled is still the bot's.
+ */
+async function adopt(bot: Bot, inbox: Inbox, claimedAt: string | null): Promise<string> {
+  const query = createAdminClient()
     .from("bots")
     .update({
       email_local: inbox.email.split("@")[0] ?? inbox.email,
@@ -63,7 +72,11 @@ async function adopt(bot: Bot, inbox: Inbox): Promise<string> {
     })
     .eq("id", bot.id)
     .eq("user_id", bot.user_id)
-    .eq("inbox_state", "creating")
+    .eq("inbox_state", "creating");
+  const { data, error } = await (claimedAt
+    ? query.eq("inbox_claimed_at", claimedAt)
+    : query.is("inbox_claimed_at", null)
+  )
     .select("email_address")
     .maybeSingle();
   if (error) fail("adopt", error);
@@ -79,12 +92,12 @@ export async function settleCreating(bot: Bot): Promise<"adopted" | "released" |
   const found = await findInboxByClientId(clientIdOf(bot.id));
   if (!found.ok) return "pending";
   if (found.value) {
-    await adopt(bot, found.value);
+    await adopt(bot, found.value, bot.inbox_claimed_at);
     return "adopted";
   }
   const claimedAt = bot.inbox_claimed_at ? Date.parse(bot.inbox_claimed_at) : 0;
   if (Date.now() - claimedAt < INBOX_STALE_SECONDS * 1000) return "pending";
-  await leaveCreating(bot, "none");
+  await leaveCreating(bot, "none", bot.inbox_claimed_at);
   return "released";
 }
 
@@ -123,6 +136,14 @@ export async function createBotInbox(
     track("cap_reached", { limit: "bots" }, bot.user_id);
     return { ok: false, error: "botLimit" };
   }
+  // This attempt's claim, which its own release or adoption must still find.
+  const { data: claim, error: claimReadError } = await createAdminClient()
+    .from("bots")
+    .select("inbox_claimed_at")
+    .eq("id", bot.id)
+    .single();
+  if (claimReadError) fail("claim read", claimReadError);
+  const claimedAt = claim.inbox_claimed_at;
 
   const clientId = clientIdOf(bot.id);
   const created = await createInbox({
@@ -135,13 +156,13 @@ export async function createBotInbox(
     if (created.value.client_id && created.value.client_id !== clientId) {
       return { ok: false, error: "inboxFailed" };
     }
-    return { ok: true, address: await adopt(bot, created.value) };
+    return { ok: true, address: await adopt(bot, created.value, claimedAt) };
   }
   if (created.code === "resource_taken") {
-    await leaveCreating(bot, "none");
+    await leaveCreating(bot, "none", claimedAt);
     return { ok: false, error: "emailNameTaken" };
   }
   // A definite refusal frees the place; an unclear answer keeps it until the lookup settles it.
-  if (created.kind !== "unclear") await leaveCreating(bot, "failed");
+  if (created.kind !== "unclear") await leaveCreating(bot, "failed", claimedAt);
   return { ok: false, error: "inboxFailed" };
 }
