@@ -1,4 +1,4 @@
-import { FILL_SECONDS } from "@/lib/limits";
+import { COMMAND_SECONDS, FILL_SECONDS } from "@/lib/limits";
 
 // The browser driver inside the bot's computer, attached to Chrome's local debugging port with
 // puppeteer-core. The server runs one command per process (`node driver.cjs '<json>'`, the answer
@@ -19,6 +19,7 @@ const controlPath = path.join(stateDir, 'owner-control');
 const lockPath = path.join(stateDir, 'driver.lock');
 const approvedPath = path.join(stateDir, 'approved.json');
 const FILL_MS = ${FILL_SECONDS} * 1000;
+const COMMAND_MS = ${COMMAND_SECONDS} * 1000;
 const PAGE_CHARS = 40000;
 const LOCK_WAIT_MS = 10000;
 const KEYS = new Set(['Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End']);
@@ -174,32 +175,66 @@ const settle = (page) => page.waitForNetworkIdle({ idleTime: 500, timeout: 8000 
 // A tab the page opens loads before a guard can be set on it: puppeteer documents no hook ahead
 // of a new tab's first request. So the page's own ways to open one (a link with a target, and
 // window.open) are caught in the page and open nothing; the driver opens each address itself in a
-// tab guarded before it loads. An address the hook cannot report opens nothing.
+// tab guarded before it loads. An address the hook cannot report opens nothing. The hooks are
+// removed after each command so the owner's own popups work, and pass everything through after
+// their deadline in case the command's process was killed before it removed them.
 const POPUP_HOOK = 'oparaxPopup';
 const MAX_POPUPS = 3;
-function hookPopups(hook) {
-  if (window.__oparaxPopups) return;
-  window.__oparaxPopups = true;
+function hookPopups(hook, until) {
+  const old = window.__oparaxPopups;
+  if (old && typeof old.uninstall === 'function') {
+    if (old.until >= until) return;
+    old.uninstall();
+  }
+  const live = () => Date.now() < until;
   const send = (raw) => { try { window[hook](new URL(String(raw), location.href).href); } catch {} };
-  window.open = function (url) { if (url) send(url); return null; };
-  document.addEventListener('click', (event) => {
+  const newTab = (target) => {
+    const name = (target || '').toLowerCase();
+    return !!name && name !== '_self' && name !== '_top' && name !== '_parent';
+  };
+  const flag = { until, open: window.open };
+  flag.hookedOpen = function (url) {
+    if (!live()) return flag.open.apply(window, arguments);
+    if (url) send(url);
+    return null;
+  };
+  flag.onClick = (event) => {
+    if (!live()) return;
     const link = event.target && event.target.closest ? event.target.closest('a[href]') : null;
-    if (!link) return;
-    const target = (link.getAttribute('target') || '').toLowerCase();
-    if (!target || target === '_self' || target === '_top' || target === '_parent') return;
+    if (!link || !newTab(link.getAttribute('target'))) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     send(link.href);
-  }, true);
+  };
+  flag.uninstall = () => {
+    if (window.open === flag.hookedOpen) window.open = flag.open;
+    document.removeEventListener('click', flag.onClick, true);
+    if (window.__oparaxPopups === flag) delete window.__oparaxPopups;
+  };
+  window.open = flag.hookedOpen;
+  document.addEventListener('click', flag.onClick, true);
+  window.__oparaxPopups = flag;
+}
+function unhookPopups() {
+  const flag = window.__oparaxPopups;
+  if (flag && typeof flag.uninstall === 'function') flag.uninstall();
 }
 async function catchPopups(page) {
   const wanted = [];
+  const until = Date.now() + COMMAND_MS;
   await page.exposeFunction(POPUP_HOOK, (url) => {
     if (typeof url === 'string' && url.length <= 2048 && wanted.length < MAX_POPUPS) wanted.push(url);
   }).catch(() => {});
-  await page.evaluateOnNewDocument(hookPopups, POPUP_HOOK).catch(() => {});
-  await page.evaluate(hookPopups, POPUP_HOOK).catch(() => {});
-  return wanted;
+  const script = await page.evaluateOnNewDocument(hookPopups, POPUP_HOOK, until).catch(() => null);
+  await page.evaluate(hookPopups, POPUP_HOOK, until).catch(() => {});
+  return {
+    wanted,
+    async uninstall() {
+      if (script) await page.removeScriptToEvaluateOnNewDocument(script.identifier).catch(() => {});
+      await Promise.all(page.frames().map((frame) => frame.evaluate(unhookPopups).catch(() => {})));
+      await page.removeExposedFunction(POPUP_HOOK).catch(() => {});
+    },
+  };
 }
 
 // Opens one address the page asked for in a new tab, under the guard from its first request.
@@ -214,6 +249,8 @@ async function openPopup(b, url, approved) {
   } finally {
     await watch.release();
   }
+  // A stopped tab is closed, so a counted repeat runs against the page that asked for it.
+  if (watch.state.stopped) await tab.close().catch(() => {});
   return watch.state.stopped;
 }
 
@@ -317,7 +354,7 @@ async function run(command) {
     b.on('targetcreated', onTarget);
     let result;
     let stopped = null;
-    let popups = [];
+    let popups = { wanted: [], uninstall: async () => {} };
     try {
       const page = await activePage(b);
       await page.bringToFront().catch(() => {});
@@ -328,11 +365,12 @@ async function run(command) {
       } finally {
         stopped = watch.state.stopped;
         await watch.release();
+        await popups.uninstall();
       }
     } finally {
       b.off('targetcreated', onTarget);
     }
-    for (const url of popups) stopped = stopped || (await openPopup(b, url, approved));
+    for (const url of popups.wanted) stopped = stopped || (await openPopup(b, url, approved));
     // A tab opened some other way during the command is checked after it loaded.
     for (const page of await Promise.all(opened)) {
       if (!page) continue;
@@ -490,7 +528,8 @@ async function fill(input, viewers) {
   }
 }
 
-module.exports = { shot, fill };
+// The page hooks are exported too, so tests run them in a simulated page.
+module.exports = { shot, fill, hookPopups, unhookPopups };
 
 if (require.main === module) {
   let command = null;

@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { reachComputer } from "@/lib/computer/sandbox";
+import { COMMAND_SECONDS } from "@/lib/limits";
 import type { Tables } from "@/lib/supabase/database.types";
 
 export type Command =
@@ -19,9 +20,6 @@ export type DriveResult =
       url?: string;
       profile?: string;
     };
-
-/** The longest one browser command may run, a page load and its settling included. */
-const COMMAND_MS = 90_000;
 
 const answerSchema = z.union([
   z.object({
@@ -56,7 +54,7 @@ export async function drive(
   const run = await vm.runCommand({
     cmd: "node",
     args: [`${dir}/driver.cjs`, JSON.stringify(approve ? { ...command, approve } : command)],
-    timeoutMs: COMMAND_MS,
+    timeoutMs: COMMAND_SECONDS * 1000,
   });
   if (run.exitCode !== 0) return { ok: false, error: "failed" };
   try {

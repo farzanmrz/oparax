@@ -23,6 +23,8 @@ export const LINKEDIN_PROFILES_PER_DAY = 40;
 export const SEARCH_USD = 0.015;
 /** Assistant's default: time left under which a bot's tool call extends a running computer. */
 export const COMPUTER_EXTEND_MINUTES = 5;
+/** Assistant's default: the longest one browser command may run, a page load and its settling included. */
+export const COMMAND_SECONDS = 90;
 /** Assistant's default: the longest a login fill may hold the computer. */
 export const FILL_SECONDS = 60;
 /** Assistant's default: wait before a timed follow-up that produced nothing is tried again. */
