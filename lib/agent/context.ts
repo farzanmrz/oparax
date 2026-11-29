@@ -133,10 +133,13 @@ function personLines(
     received_at: string;
     text: string;
   }[],
+  // The emails that decide which replies are answered; the listed ones unless the caller lists
+  // fewer than the person has.
+  answering: { in_reply_to: string | null; status: string }[] = emails,
 ): string[] {
   // A reply is answered once an email (not discarded or failed) is written in reply to it.
   const answered = new Set(
-    emails
+    answering
       .filter((email) => email.in_reply_to && email.status !== "failed")
       .map((email) => email.in_reply_to),
   );
@@ -288,7 +291,7 @@ export async function timerContext(userId: string, sessionId: string): Promise<s
     .single();
   if (followUpError) fail("follow-up", followUpError);
 
-  const [person, email, replies] = await Promise.all([
+  const [person, email, replies, answering] = await Promise.all([
     admin
       .from("people")
       .select("id, name, role, company, status, email_state, lookup_state")
@@ -301,20 +304,32 @@ export async function timerContext(userId: string, sessionId: string): Promise<s
       )
       .eq("id", followUp.email_id)
       .single(),
+    // Only this bot's replies: a bounce or other message is never read as what the person wrote.
     admin
       .from("inbound_messages")
       .select("id, ref, person_id, from_address, kind, received_at, text")
       .eq("person_id", followUp.person_id)
+      .eq("bot_id", followUp.bot_id)
       .eq("user_id", userId)
+      .eq("kind", "reply")
       .order("received_at", { ascending: false }),
+    // Every live email to the person decides which replies are answered; only the first is shown.
+    admin
+      .from("emails")
+      .select("in_reply_to, status")
+      .eq("person_id", followUp.person_id)
+      .eq("bot_id", followUp.bot_id)
+      .eq("user_id", userId)
+      .neq("status", "discarded"),
   ]);
   if (person.error) fail("person", person.error);
   if (email.error) fail("first email", email.error);
   if (replies.error) fail("replies", replies.error);
+  if (answering.error) fail("person emails", answering.error);
 
   return [
     "<records>",
-    ...personLines(followUp.bot_id, [person.data], [email.data], replies.data),
+    ...personLines(followUp.bot_id, [person.data], [email.data], replies.data, answering.data),
     tag("first_email_body", { email: email.data.id }, email.data.body),
     tag("follow_up", {
       id: row.follow_up_id,
