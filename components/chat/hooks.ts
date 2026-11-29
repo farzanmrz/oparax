@@ -11,7 +11,7 @@ export const OPEN_HOOKS = ["/api/hooks/open/mail", "/api/hooks/open/follow-ups"]
  * Which other components' card routes exist on this branch. A card whose routes are not built
  * shows its buttons disabled (S10); each component switches its family on when its routes land.
  */
-export const ROUTES_READY = { mail: false, finding: false, computer: false, vault: false } as const;
+export const ROUTES_READY = { mail: true, finding: false, computer: false, vault: false } as const;
 
 /** How often state is asked for while a turn runs or a card is pending (S7). */
 const BUSY_POLL_MS = 5_000;

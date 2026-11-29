@@ -1,0 +1,347 @@
+import "server-only";
+
+import { randomUUID } from "node:crypto";
+import { track } from "@/lib/analytics/events";
+import { FIRST_EMAILS_PER_BOT_PER_DAY, FOLLOW_UP_DAYS, SENDING_STALE_SECONDS } from "@/lib/limits";
+import {
+  listMessages,
+  type Mail,
+  replyToMessage,
+  type Sent,
+  sendMessage,
+  updateDisplayName,
+} from "@/lib/mail/agentmail";
+import { createAdminClient } from "@/lib/supabase/admin";
+import type { Tables } from "@/lib/supabase/database.types";
+
+type Email = Tables<"emails">;
+type Bot = Tables<"bots">;
+
+export type SendError =
+  | "not_found"
+  | "stale"
+  | "notSent"
+  | "emailsCapReached"
+  | "mailCapReached"
+  | "unconfirmed";
+export type SendResult = { ok: true } | { ok: false; error: SendError };
+
+/** The header that finds a send again in the sent mail; invisible to the reader. */
+const ATTEMPT_HEADER = "X-Oparax-Attempt";
+/**
+ * AgentMail keeps an idempotency key 24 hours after the send completes (docs.agentmail.to,
+ * idempotency). Counting from the claim, which comes first, keeps a repeat inside that window.
+ */
+const IDEMPOTENCY_WINDOW_MS = 24 * 3600_000;
+
+function fail(what: string, error: { message: string } | null): never {
+  throw new Error(`send: ${what} failed: ${error?.message ?? "no row"}`);
+}
+
+async function readEmail(emailId: string, botId: string, userId: string) {
+  const admin = createAdminClient();
+  const [email, bot] = await Promise.all([
+    admin
+      .from("emails")
+      .select("*")
+      .eq("id", emailId)
+      .eq("bot_id", botId)
+      .eq("user_id", userId)
+      .maybeSingle(),
+    admin
+      .from("bots")
+      .select("*")
+      .eq("id", botId)
+      .eq("user_id", userId)
+      .is("deleting_at", null)
+      .maybeSingle(),
+  ]);
+  if (email.error) fail("email read", email.error);
+  if (bot.error) fail("bot read", bot.error);
+  return { email: email.data, bot: bot.data };
+}
+
+/** Writes an outcome only onto the attempt that is still open, so a late answer changes nothing. */
+async function settle(email: Email, patch: Partial<Email>, from: string[]): Promise<void> {
+  const { error } = await createAdminClient()
+    .from("emails")
+    .update(patch)
+    .eq("id", email.id)
+    .eq("attempt", email.attempt ?? "")
+    .in("status", from);
+  if (error) fail("settle", error);
+}
+
+async function finish(email: Email, sent: Sent): Promise<void> {
+  const { error } = await createAdminClient().rpc("sb_finish_send", {
+    p_email: email.id,
+    p_attempt: email.attempt ?? "",
+    p_message_id: sent.message_id,
+    p_thread_id: sent.thread_id,
+    p_sent_at: new Date().toISOString(),
+    p_follow_up_days: FOLLOW_UP_DAYS,
+  });
+  if (error) fail("finish", error);
+}
+
+/** Whether the recipient is still a saved person with this address, and not suppressed. */
+async function recipientStillOk(email: Email): Promise<boolean> {
+  const admin = createAdminClient();
+  const [person, suppressed] = await Promise.all([
+    admin
+      .from("people")
+      .select("status, email, email_state")
+      .eq("id", email.person_id)
+      .eq("bot_id", email.bot_id)
+      .maybeSingle(),
+    admin
+      .from("suppressed_addresses")
+      .select("address")
+      .eq("user_id", email.user_id)
+      .eq("address", email.to_address.toLowerCase())
+      .maybeSingle(),
+  ]);
+  if (person.error) fail("person read", person.error);
+  if (suppressed.error) fail("suppression read", suppressed.error);
+  return (
+    !suppressed.data &&
+    person.data?.status === "saved" &&
+    person.data.email_state === "found" &&
+    person.data.email?.toLowerCase() === email.to_address.toLowerCase()
+  );
+}
+
+/** A follow-up still due: its row is not cancelled and the person has not replied since. */
+async function followUpStillDue(email: Email): Promise<boolean> {
+  const admin = createAdminClient();
+  const { data: row, error } = await admin
+    .from("follow_ups")
+    .select("status, email_id")
+    .eq("follow_up_email_id", email.id)
+    .maybeSingle();
+  if (error) fail("follow-up read", error);
+  if (!row || row.status === "cancelled") return false;
+  const { data: first, error: firstError } = await admin
+    .from("emails")
+    .select("sent_at")
+    .eq("id", row.email_id)
+    .single();
+  if (firstError) fail("first email read", firstError);
+  const { count, error: replyError } = await admin
+    .from("inbound_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("person_id", email.person_id)
+    .eq("bot_id", email.bot_id)
+    .eq("kind", "reply")
+    .gt("received_at", first.sent_at ?? email.created_at);
+  if (replyError) fail("reply read", replyError);
+  return (count ?? 0) === 0;
+}
+
+/** One call to AgentMail: the reply call when the email answers a message, else a new email. */
+function deliver(bot: Bot, email: Email): Promise<Mail<Sent>> {
+  const attempt = email.attempt ?? "";
+  const headers = { [ATTEMPT_HEADER]: attempt };
+  const inbox = bot.inbox_id ?? "";
+  // The subject and body go out exactly as approved: nothing is added to either.
+  return email.in_reply_to
+    ? replyToMessage(
+        inbox,
+        email.in_reply_to,
+        { to: email.to_address, text: email.body, headers },
+        attempt,
+      )
+    : sendMessage(
+        inbox,
+        { to: email.to_address, subject: email.subject, text: email.body, headers },
+        attempt,
+      );
+}
+
+/** Stores AgentMail's answer to a send of `email` (status `sending` or `unconfirmed`). */
+async function record(email: Email, answer: Mail<Sent>, by: "owner" | "bot"): Promise<SendResult> {
+  if (answer.ok) {
+    await finish(email, answer.value);
+    track("email_sent", { kind: kindOf(email), by }, email.user_id);
+    return { ok: true };
+  }
+  // AgentMail's daily send limit: the draft waits for tomorrow instead of failing.
+  if (answer.kind === "rate_limited" || answer.code === "limit_exceeded") {
+    await settle(email, { status: "draft", held: "mail_cap" }, ["sending", "unconfirmed"]);
+    return { ok: false, error: "mailCapReached" };
+  }
+  if (answer.kind === "definite") {
+    await settle(email, { status: "failed", error: "notSent" }, ["sending", "unconfirmed"]);
+    track("email_failed", {}, email.user_id);
+    return { ok: false, error: "notSent" };
+  }
+  await settle(email, { status: "unconfirmed" }, ["sending"]);
+  return { ok: false, error: "unconfirmed" };
+}
+
+function kindOf(email: Email): "first" | "follow_up" | "reply" {
+  return email.kind === "reply" ? "reply" : email.kind === "follow_up" ? "follow_up" : "first";
+}
+
+/**
+ * S13: the only code path that sends. The email goes out exactly as it was approved at `version`
+ * (owner, November 29, 2026: "it is me sending the email").
+ */
+export async function sendEmail(input: {
+  emailId: string;
+  botId: string;
+  userId: string;
+  version: number;
+  by: "owner" | "bot";
+}): Promise<SendResult> {
+  const { email, bot } = await readEmail(input.emailId, input.botId, input.userId);
+  if (!email || !bot) return { ok: false, error: "not_found" };
+  if (!bot.inbox_id || bot.inbox_state !== "ready") return { ok: false, error: "notSent" };
+
+  // A changed sender name reaches AgentMail before the email that should carry it.
+  if (bot.sender_name && bot.sender_name !== bot.inbox_display_name) {
+    const renamed = await updateDisplayName(bot.inbox_id, bot.sender_name);
+    if (!renamed.ok) return { ok: false, error: "notSent" };
+    const { error } = await createAdminClient()
+      .from("bots")
+      .update({ inbox_display_name: bot.sender_name })
+      .eq("id", bot.id);
+    if (error) fail("display name write", error);
+  }
+
+  const attempt = randomUUID();
+  const { data: claim, error: claimError } = await createAdminClient().rpc("sb_claim_email", {
+    p_email: email.id,
+    p_bot: bot.id,
+    p_user: bot.user_id,
+    p_version: input.version,
+    p_attempt: attempt,
+    p_daily_max: FIRST_EMAILS_PER_BOT_PER_DAY,
+  });
+  if (claimError) fail("claim", claimError);
+  if (claim === "gone") return { ok: false, error: "not_found" };
+  if (claim === "stale") return { ok: false, error: "stale" };
+  if (claim === "cap") {
+    track("cap_reached", { limit: "emails" }, bot.user_id);
+    return { ok: false, error: "emailsCapReached" };
+  }
+  const claimed: Email = { ...email, attempt, status: "sending" };
+
+  if (!(await recipientStillOk(claimed))) {
+    await settle(claimed, { status: "failed", error: "notSent" }, ["sending"]);
+    return { ok: false, error: "notSent" };
+  }
+  if (claimed.kind === "follow_up" && !(await followUpStillDue(claimed))) {
+    await settle(claimed, { status: "discarded" }, ["sending"]);
+    return { ok: false, error: "stale" };
+  }
+  return record(claimed, await deliver(bot, claimed), input.by);
+}
+
+/** A send that never answered within `SENDING_STALE_SECONDS` becomes unconfirmed. */
+export async function expireSending(botIds: string[]): Promise<void> {
+  if (botIds.length === 0) return;
+  const { error } = await createAdminClient()
+    .from("emails")
+    .update({ status: "unconfirmed" })
+    .in("bot_id", botIds)
+    .eq("status", "sending")
+    .lt("claimed_at", new Date(Date.now() - SENDING_STALE_SECONDS * 1000).toISOString());
+  if (error) fail("expire", error);
+}
+
+/** Lists the inbox's sent mail back to the claim and looks for this attempt's header. */
+async function findInSentMail(bot: Bot, email: Email): Promise<Sent | "absent" | "unknown"> {
+  let pageToken: string | undefined;
+  do {
+    const page = await listMessages(bot.inbox_id ?? "", {
+      labels: ["sent"],
+      after: email.claimed_at ?? undefined,
+      pageToken,
+    });
+    if (!page.ok) return "unknown";
+    for (const message of page.value.messages) {
+      const headers = Object.entries(message.headers ?? {});
+      const found = headers.some(
+        ([name, value]) =>
+          name.toLowerCase() === ATTEMPT_HEADER.toLowerCase() && value === email.attempt,
+      );
+      if (found) return { message_id: message.message_id, thread_id: message.thread_id };
+    }
+    pageToken = page.value.next_page_token ?? undefined;
+  } while (pageToken);
+  return "absent";
+}
+
+/**
+ * Settles one unconfirmed email. Inside the idempotency window the same call is repeated with the
+ * same key and payload, and AgentMail answers the original message rather than sending again.
+ * Outside it, only a complete listing of the sent mail with no match marks it failed.
+ */
+export async function settleUnconfirmed(bot: Bot, email: Email): Promise<void> {
+  if (email.status !== "unconfirmed" || !email.attempt || !bot.inbox_id) return;
+  const claimedAt = email.claimed_at ? Date.parse(email.claimed_at) : 0;
+  if (Date.now() - claimedAt < IDEMPOTENCY_WINDOW_MS) {
+    const answer = await deliver(bot, email);
+    // 409 is a request still in flight or a changed payload; both stay unconfirmed.
+    if (answer.ok || answer.kind === "definite") await record(email, answer, "bot");
+    return;
+  }
+  const found = await findInSentMail(bot, email);
+  if (found === "unknown") return;
+  if (found === "absent") {
+    await settle(email, { status: "failed", error: "notSent" }, ["unconfirmed"]);
+    track("email_failed", {}, email.user_id);
+    return;
+  }
+  await finish(email, found);
+}
+
+function startOfUtcDay(): string {
+  const now = new Date();
+  return new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  ).toISOString();
+}
+
+/** The mail job: every unconfirmed email of these bots, and held drafts of trusted bots. */
+export async function settleBots(bots: Bot[]): Promise<void> {
+  const ready = bots.filter(
+    (bot) => bot.inbox_state === "ready" && bot.inbox_id && !bot.deleting_at,
+  );
+  if (ready.length === 0) return;
+  const ids = ready.map((bot) => bot.id);
+  await expireSending(ids);
+  const trusted = ready.filter((bot) => bot.trust === "auto").map((bot) => bot.id);
+  const admin = createAdminClient();
+  const [unconfirmed, held] = await Promise.all([
+    admin.from("emails").select("*").in("bot_id", ids).eq("status", "unconfirmed"),
+    trusted.length === 0
+      ? { data: [], error: null }
+      : admin
+          .from("emails")
+          .select("*")
+          .in("bot_id", trusted)
+          .eq("status", "draft")
+          .not("held", "is", null)
+          .neq("kind", "reply")
+          // Held today means the limit is still today's; the day has to turn first.
+          .lt("updated_at", startOfUtcDay()),
+  ]);
+  if (unconfirmed.error) fail("unconfirmed read", unconfirmed.error);
+  if (held.error) fail("held read", held.error);
+  const byId = new Map(ready.map((bot) => [bot.id, bot]));
+  for (const email of unconfirmed.data) {
+    const bot = byId.get(email.bot_id);
+    if (bot) await settleUnconfirmed(bot, email);
+  }
+  for (const email of held.data) {
+    await sendEmail({
+      emailId: email.id,
+      botId: email.bot_id,
+      userId: email.user_id,
+      version: email.version,
+      by: "bot",
+    });
+  }
+}
