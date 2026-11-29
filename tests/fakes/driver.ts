@@ -18,6 +18,12 @@ export type Driver = {
     cancelled: () => boolean,
     onSite: (url: string) => boolean,
   ) => Promise<boolean>;
+  enterTarget: (el: unknown) => { here: string; to: string } | null;
+  pressEnter: (page: unknown, field: unknown, onSite: (url: string) => boolean) => Promise<boolean>;
+  blockLeaks: (
+    page: unknown,
+    password: string,
+  ) => Promise<{ state: { leaked: boolean }; release: () => Promise<void> }>;
   tryLock: () => boolean;
   releaseLock: () => void;
 };
@@ -29,7 +35,17 @@ export function loadDriver(home = mkdtempSync(join(tmpdir(), "oparax-driver-")))
   const require = (name: string) =>
     name === "node:os" ? { ...real("node:os"), homedir: () => home } : real(name);
   new Script(DRIVER_CJS).runInContext(
-    createContext({ require, module, process, Buffer, setTimeout, clearTimeout, URL, console }),
+    createContext({
+      require,
+      module,
+      process,
+      Buffer,
+      setTimeout,
+      clearTimeout,
+      URL,
+      URLSearchParams,
+      console,
+    }),
   );
   return { driver: module.exports, home };
 }

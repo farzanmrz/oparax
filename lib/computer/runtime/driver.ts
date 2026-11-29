@@ -475,9 +475,63 @@ async function findField(page, onSite, selector) {
   return null;
 }
 
+// Where Enter in this field would send the form, read in the page: the form's default button (the
+// first submit button among the form's fields, including ones linked to it by form=) sends to its
+// own formaction when it sets one, otherwise to the form's action; a field outside a form stays on
+// the page. Null while the field does not hold focus.
+function enterTarget(el) {
+  const here = el.ownerDocument.location.href;
+  if (el.getRootNode().activeElement !== el) return null;
+  const form = el.form;
+  if (!form) return { here, to: here };
+  const button = Array.from(form.elements).find((b) => (b.tagName === 'BUTTON' && b.type === 'submit') || (b.tagName === 'INPUT' && (b.type === 'submit' || b.type === 'image')));
+  // The button's formaction resolved as the browser's formAction property does it.
+  const own = button && button.getAttribute('formaction');
+  return { here, to: own ? new URL(own, el.ownerDocument.baseURI).href : form.action };
+}
+
 async function submitsToSite(field, onSite) {
   const action = await field.evaluate((el) => (el.form && el.form.action) || location.href);
   return onSite(action);
+}
+
+// Enter goes only to a focused field on the login's site whose form sends to that site.
+async function pressEnter(page, field, onSite) {
+  const target = await field.evaluate(enterTarget).catch(() => null);
+  if (!target || !onSite(target.here) || !onSite(target.to) || !onSite(page.url())) return false;
+  await field.press('Enter');
+  return true;
+}
+
+// The password as it would appear in an address: as typed, percent-encoded and form-encoded.
+function passwordForms(password) {
+  if (!password) return [];
+  const encoded = encodeURIComponent(password);
+  return Array.from(new Set([password, encoded, encoded.replace(/%20/g, '+'), new URLSearchParams({ p: password }).toString().slice(2)]));
+}
+
+// For a whole sign-in, a navigation in any frame whose address carries the password is stopped
+// before it is sent, so the password never reaches another site, the page's address or history.
+async function blockLeaks(page, password) {
+  const forms = passwordForms(password);
+  const state = { leaked: false };
+  await page.setRequestInterception(true);
+  const onRequest = (request) => {
+    if (request.isInterceptResolutionHandled()) return;
+    if (request.isNavigationRequest() && forms.some((form) => request.url().includes(form))) {
+      state.leaked = true;
+      return request.abort('blockedbyclient').catch(() => {});
+    }
+    return request.continue().catch(() => {});
+  };
+  page.on('request', onRequest);
+  return {
+    state,
+    async release() {
+      page.off('request', onRequest);
+      await page.setRequestInterception(false).catch(() => {});
+    },
+  };
 }
 
 // Types one key at a time so a timed-out fill stops between keys instead of finishing the text.
@@ -497,6 +551,16 @@ async function typeInto(page, field, text, cancelled, onSite) {
 
 async function signIn(input, cancelled) {
   const page = await activePage(await browser());
+  const watch = await blockLeaks(page, input.password);
+  try {
+    const result = await signInSteps(page, input, cancelled);
+    return watch.state.leaked ? 'failed' : result;
+  } finally {
+    await watch.release();
+  }
+}
+
+async function signInSteps(page, input, cancelled) {
   const onSite = (raw) => {
     try {
       const url = new URL(raw);
@@ -514,8 +578,7 @@ async function signIn(input, cancelled) {
     if (!user) return 'failed';
     if (!(await submitsToSite(user, onSite)) || !onSite(page.url())) return 'wrong_site';
     if (cancelled() || !(await typeInto(page, user, input.username, cancelled, onSite))) return 'failed';
-    if (cancelled()) return 'failed';
-    await user.press('Enter');
+    if (cancelled() || !(await pressEnter(page, user, onSite))) return 'failed';
     for (let i = 0; i < 20 && !password && !cancelled(); i++) {
       await sleep(500);
       password = await findField(page, onSite, 'input[type=password]');
@@ -537,8 +600,7 @@ async function signIn(input, cancelled) {
   // Checked again at the moment of typing: the page may have moved since it was found.
   if (!(await submitsToSite(password, onSite)) || !onSite(page.url())) return 'wrong_site';
   if (cancelled() || !(await typeInto(page, password, input.password, cancelled, onSite))) return 'failed';
-  if (cancelled()) return 'failed';
-  await password.press('Enter');
+  if (cancelled() || !(await pressEnter(page, password, onSite))) return 'failed';
   await page.waitForNetworkIdle({ idleTime: 800, timeout: 15000 }).catch(() => {});
   const challenge = await page.evaluate(() => {
     const field = document.querySelector('input[autocomplete=one-time-code],input[name*=code i],input[name*=otp i],input[name*=pin i],iframe[src*=captcha],iframe[title*=challenge i]');
@@ -585,7 +647,7 @@ async function fill(input, viewers) {
 }
 
 // The page hooks, the typing loop and the lock are exported too, so tests run them against stand-ins.
-module.exports = { shot, fill, hookPopups, unhookPopups, typeInto, tryLock, releaseLock };
+module.exports = { shot, fill, hookPopups, unhookPopups, typeInto, enterTarget, pressEnter, blockLeaks, tryLock, releaseLock };
 
 if (require.main === module) {
   let command = null;

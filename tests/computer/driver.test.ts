@@ -17,9 +17,12 @@ describe("the computer's browser driver", () => {
 
   test("the sign-in checks for a timeout before every Enter and waits for the fill to stop", () => {
     const lines = DRIVER_CJS.split("\n");
-    const enters = lines.flatMap((line, i) => (line.includes(".press('Enter')") ? [i] : []));
-    expect(enters.length).toBe(2);
-    for (const i of enters) expect(lines[i - 1].trim()).toBe("if (cancelled()) return 'failed';");
+    // Enter is pressed in one place, which rechecks the field first; both sign-in steps reach it
+    // only after checking for a timeout.
+    expect(lines.filter((line) => line.includes(".press('Enter')"))).toHaveLength(1);
+    const enters = lines.filter((line) => line.includes("await pressEnter(page, "));
+    expect(enters).toHaveLength(2);
+    for (const line of enters) expect(line).toContain("cancelled() || !(await pressEnter(page, ");
     expect(DRIVER_CJS).toContain("await work;");
   });
 });
