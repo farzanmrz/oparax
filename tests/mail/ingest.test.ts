@@ -13,7 +13,7 @@ vi.mock("@/lib/mail/agentmail", () => ({
   listMessages: (...a: unknown[]) => listMessages(...a),
 }));
 
-const { ingestBounce, ingestMessage, syncBotInbox } = await import("@/lib/mail/ingest");
+const { ingestBounce, ingestMessage, providerId, syncBotInbox } = await import("@/lib/mail/ingest");
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const BOT = "33333333-3333-4333-8333-333333333333";
@@ -62,9 +62,13 @@ beforeEach(() => {
     },
   });
   db.on("sb_ingest_message", (args) => {
-    if (stored().some((row) => row.id === args.p_id)) return "duplicate";
+    const existing = stored().find((row) => row.id === args.p_id);
+    // The SQL reads a repeated id back for this bot only; another bot's row raises.
+    if (existing && existing.bot_id !== args.p_bot) return { error: { message: "no rows" } };
+    if (existing) return "duplicate";
     stored().push({
       id: args.p_id,
+      bot_id: args.p_bot,
       kind: args.p_kind,
       person_id: args.p_person,
       from: args.p_from,
@@ -311,5 +315,35 @@ describe("the inbox sync", () => {
     stored().push({ id: "m3", bot_id: BOT, received_at: "2026-11-29T10:00:00Z" });
     expect(await syncBotInbox(readyBot)).toBe(true);
     expect(listMessages.mock.calls[0][1]).toMatchObject({ after: "2026-11-29T10:00:00Z" });
+  });
+});
+
+describe("one email sent to two of the owner's bots", () => {
+  const OTHER = "34343434-3434-4343-8343-343434343434";
+
+  test("both bots store it, and the second inbox keeps syncing", async () => {
+    db.rows("bots").push({
+      id: OTHER,
+      user_id: USER,
+      inbox_id: "inbox-2",
+      inbox_state: "ready",
+      email_address: "closer@agentmail.to",
+      created_at: "2026-11-01T00:00:00Z",
+    });
+    await ingestMessage(message());
+    await ingestMessage(message({ inbox_id: "inbox-2" }));
+    expect(stored().map((row) => [row.bot_id, row.id])).toEqual([
+      [BOT, "in-1"],
+      [OTHER, `${OTHER}:in-1`],
+    ]);
+    expect(providerId(OTHER, `${OTHER}:in-1`)).toBe("in-1");
+    expect(providerId(OTHER, `${BOT}:in-1`)).toBe(`${BOT}:in-1`);
+
+    listMessages.mockResolvedValue({
+      ok: true,
+      value: { messages: [message({ inbox_id: "inbox-2" })], next_page_token: null },
+    });
+    expect(await syncBotInbox(db.find("bots", OTHER) as never)).toBe(true);
+    expect(getMessage).not.toHaveBeenCalled();
   });
 });

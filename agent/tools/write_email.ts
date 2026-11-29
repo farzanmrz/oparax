@@ -3,7 +3,7 @@ import { z } from "zod";
 import { botOf, modeOf } from "@/lib/agent/ctx";
 import { track } from "@/lib/analytics/events";
 import { EMAIL_LIMITS } from "@/lib/limits";
-import { syncBotInbox } from "@/lib/mail/ingest";
+import { providerId, syncBotInbox } from "@/lib/mail/ingest";
 import { bodySchema, sendEmail, subjectSchema, threadSubject } from "@/lib/mail/send";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
@@ -205,7 +205,7 @@ const writeEmail = defineTool({
         origin: "turn",
         subject: threadSubject(parent.subject) ?? subject.data,
         body: body.data,
-        inReplyTo: parent.id,
+        inReplyTo: providerId(bot.id, parent.id),
         threadId: parent.thread_id,
       };
     } else {

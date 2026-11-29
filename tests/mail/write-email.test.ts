@@ -261,6 +261,14 @@ describe("trust", () => {
     expect(replyToMessage).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
   });
+
+  test("a reply stored under this bot's prefix answers the provider's own message id", async () => {
+    setup("ask");
+    reply();
+    Object.assign(db.rows("inbound_messages")[0], { id: `${BOT}:<their-reply@acme.com>` });
+    await write("bot", { kind: "reply", replyRef: REPLY_REF, subject: "Re", body: "Thanks" });
+    expect(newEmails()[0]).toMatchObject({ in_reply_to: "<their-reply@acme.com>" });
+  });
 });
 
 describe("the subject of an email in a thread", () => {

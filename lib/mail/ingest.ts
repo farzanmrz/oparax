@@ -132,6 +132,26 @@ export async function discardUnlinkedFollowUps(userId: string, personId: string)
   if (discardError) fail("follow-up drafts discard", discardError);
 }
 
+/**
+ * `inbound_messages.id` is one key across all bots, so a message sent to two of them is stored
+ * under `<botId>:<id>` for the second. This gives back the provider's own id, removing only that
+ * exact prefix.
+ */
+export function providerId(botId: string, storedId: string): string {
+  return storedId.startsWith(`${botId}:`) ? storedId.slice(botId.length + 1) : storedId;
+}
+
+/** The id this bot stores a provider message under: its own id unless another bot holds it. */
+async function storedIdFor(bot: Bot, id: string): Promise<string> {
+  const { data, error } = await createAdminClient()
+    .from("inbound_messages")
+    .select("bot_id")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) fail("id owner read", error);
+  return data && data.bot_id !== bot.id ? `${bot.id}:${id}` : id;
+}
+
 async function store(
   bot: Bot,
   row: {
@@ -150,7 +170,7 @@ async function store(
   const { data, error } = await createAdminClient().rpc("sb_ingest_message", {
     p_bot: bot.id,
     p_user: bot.user_id,
-    p_id: row.id,
+    p_id: await storedIdFor(bot, row.id),
     p_thread_id: nullable(row.threadId),
     p_from: row.from,
     p_subject: row.subject.slice(0, 1000),
@@ -290,13 +310,14 @@ export async function syncBotInbox(bot: Bot): Promise<boolean> {
     const ids = page.value.messages.map((message) => message.message_id);
     const seen = new Set<string>();
     if (ids.length > 0) {
+      // A message this bot stored under its prefixed id is known too.
       const { data: known, error: knownError } = await admin
         .from("inbound_messages")
         .select("id")
         .eq("bot_id", bot.id)
-        .in("id", ids);
+        .in("id", [...ids, ...ids.map((id) => `${bot.id}:${id}`)]);
       if (knownError) fail("known read", knownError);
-      for (const row of known) seen.add(row.id);
+      for (const row of known) seen.add(providerId(bot.id, row.id));
     }
     fresh.push(...page.value.messages.filter((item) => !seen.has(item.message_id)));
     pageToken = page.value.next_page_token ?? undefined;
