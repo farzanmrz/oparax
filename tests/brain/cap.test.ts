@@ -37,3 +37,19 @@ test("a session Oparax does not know is left alone", async () => {
   await hook.events["model.requested"]({}, { session: { id: "unknown" }, cancel });
   expect(cancel).not.toHaveBeenCalled();
 });
+
+test("a turn whose session row is gone is still capped for the account that started it", async () => {
+  db.on("sb_spent_today", () => 99);
+  const cancel = vi.fn();
+  const auth = {
+    initiator: {
+      authenticator: "oparax",
+      principalType: "user",
+      principalId: USER,
+      attributes: { botId: "33333333-3333-4333-8333-333333333333", mode: "timer" },
+    },
+  };
+  await hook.events["model.requested"]({}, { session: { id: "removed", auth }, cancel });
+  expect(cancel).toHaveBeenCalledWith("capReached");
+  expect(track).toHaveBeenCalledWith("cap_reached", { limit: "spend" }, USER);
+});

@@ -1,4 +1,5 @@
 import { defineHook } from "eve/hooks";
+import { principalOf } from "@/lib/agent/ctx";
 import { track } from "@/lib/analytics/events";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { overCap } from "@/lib/usage/ledger";
@@ -14,8 +15,13 @@ export default defineHook({
         .eq("session_id", ctx.session.id)
         .maybeSingle();
       if (error) throw new Error(`cap: session read failed: ${error.message}`);
-      if (!data || !(await overCap(data.user_id))) return;
-      track("cap_reached", { limit: "spend" }, data.user_id);
+      // A turn can outlive its row (a timer row removed, a bot deleted mid-turn): the account is
+      // then the one that started the session. A session with neither is not Oparax's.
+      const userId =
+        data?.user_id ??
+        (ctx.session.auth ? principalOf(ctx.session.auth, "initiator")?.userId : null);
+      if (!userId || !(await overCap(userId))) return;
+      track("cap_reached", { limit: "spend" }, userId);
       ctx.cancel("capReached");
     },
   },
