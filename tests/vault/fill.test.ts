@@ -4,6 +4,7 @@ const drive = vi.fn();
 const fillOnComputer = vi.fn();
 const flags: boolean[] = [];
 const rpc = vi.fn();
+let loginRow: { version: number } | null = null;
 
 vi.mock("@/lib/computer/drive", () => ({ drive: (...args: unknown[]) => drive(...args) }));
 vi.mock("@/lib/computer/fill", () => ({
@@ -12,19 +13,31 @@ vi.mock("@/lib/computer/fill", () => ({
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     rpc,
-    from: () => ({
-      update: (patch: { filling: boolean }) => {
-        flags.push(patch.filling);
-        return { eq: async () => ({ error: null }) };
-      },
-    }),
+    from: () => {
+      const chain = {
+        select: () => chain,
+        eq: () => chain,
+        maybeSingle: async () => ({ data: loginRow, error: null }),
+        update: (patch: { filling: boolean }) => {
+          flags.push(patch.filling);
+          return { eq: async () => ({ error: null }) };
+        },
+      };
+      return chain;
+    },
   }),
 }));
 
 const { fillAnswer, fillLogin, onSite } = await import("@/lib/vault/fill");
 
 const BOT = { id: "33333333-3333-4333-8333-333333333333", user_id: "u" };
-const LOGIN = { site: "linkedin.com", username: "me@example.com", secret_id: "s" };
+const LOGIN = {
+  id: "22222222-2222-4222-8222-222222222222",
+  site: "linkedin.com",
+  username: "me@example.com",
+  version: 2,
+  secret_id: "s",
+};
 const PASSWORD = "correct horse battery staple";
 
 beforeEach(() => {
@@ -32,6 +45,7 @@ beforeEach(() => {
   fillOnComputer.mockReset();
   rpc.mockReset();
   flags.length = 0;
+  loginRow = { version: 2 };
   rpc.mockResolvedValue({ data: PASSWORD, error: null });
   fillOnComputer.mockResolvedValue("signed_in");
 });
@@ -93,6 +107,22 @@ describe("filling a login", () => {
     drive.mockResolvedValue({ ok: true, url: "https://example.com/" });
     await fillLogin(BOT, LOGIN);
     expect(JSON.stringify(drive.mock.calls)).not.toContain(PASSWORD);
+  });
+});
+
+describe("a login that moved after the password was read", () => {
+  test("a newer version types nothing", async () => {
+    drive.mockResolvedValue({ ok: true, url: "https://linkedin.com/" });
+    loginRow = { version: 3 };
+    expect(await fillLogin(BOT, LOGIN)).toBe("login_changed");
+    expect(fillOnComputer).not.toHaveBeenCalled();
+  });
+
+  test("a deleted login types nothing", async () => {
+    drive.mockResolvedValue({ ok: true, url: "https://linkedin.com/" });
+    loginRow = null;
+    expect(await fillLogin(BOT, LOGIN)).toBe("login_changed");
+    expect(fillOnComputer).not.toHaveBeenCalled();
   });
 });
 

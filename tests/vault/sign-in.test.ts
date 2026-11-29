@@ -118,6 +118,17 @@ describe("sign_in after approval", () => {
     expect(fillOnComputer).not.toHaveBeenCalled();
   });
 
+  test("a password replaced while the computer is starting types nothing", async () => {
+    ensureComputer.mockImplementation(async () => {
+      loginRow = { ...loginRow, version: 3 };
+      return { ok: true };
+    });
+    expect(await signIn(USER, bot, { loginId: LOGIN, version: 2 })).toMatchObject({
+      code: "loginChanged",
+    });
+    expect(fillOnComputer).not.toHaveBeenCalled();
+  });
+
   test("the spending limit is answered as it is, before anything is typed", async () => {
     ensureComputer.mockResolvedValue({ ok: false, error: "capReached" });
     expect(await signIn(USER, bot, { loginId: LOGIN, version: 2 })).toMatchObject({

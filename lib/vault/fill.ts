@@ -47,8 +47,8 @@ async function readPassword(secretId: string): Promise<string> {
  */
 export async function fillLogin(
   bot: BotRef,
-  login: Pick<StoredLogin, "site" | "username" | "secret_id">,
-): Promise<FillResult> {
+  login: Pick<StoredLogin, "id" | "site" | "username" | "version" | "secret_id">,
+): Promise<FillResult | "login_changed"> {
   await setFilling(bot.id, true);
   try {
     const here = await drive(bot, { cmd: "read" });
@@ -57,11 +57,12 @@ export async function fillLogin(
       const opened = await drive(bot, { cmd: "open", url: `https://${login.site}/` });
       if (!opened.ok) return opened.error === "busy" ? "needs_owner" : "failed";
     }
-    return await fillOnComputer(bot, {
-      site: login.site,
-      username: login.username,
-      password: await readPassword(login.secret_id),
-    });
+    const password = await readPassword(login.secret_id);
+    // A replacement rewrites the same secret in place, so the password just read may be newer than
+    // the approved version; the login is read again after it and nothing is typed if it moved.
+    const current = await readLogin(bot.user_id, login.id);
+    if (!current || current.version !== login.version) return "login_changed";
+    return await fillOnComputer(bot, { site: login.site, username: login.username, password });
   } finally {
     await setFilling(bot.id, false);
   }
@@ -104,14 +105,15 @@ export async function signIn(
   input: { loginId: string; version: number },
 ): Promise<{ card?: "note"; code?: string; text: string }> {
   const login = await readLogin(userId, input.loginId);
-  if (!login || login.version !== input.version) {
-    return {
-      card: "note",
-      code: "loginChanged",
-      text: "That login changed or was removed since you asked, so nothing was typed. Ask again with the current login from the account data.",
-    };
-  }
+  if (!login || login.version !== input.version) return LOGIN_CHANGED;
   const started = await ensureComputer(bot);
   if (!started.ok) return computerFailure(started.error);
-  return fillAnswer(await fillLogin(bot, login), login.site);
+  const result = await fillLogin(bot, login);
+  return result === "login_changed" ? LOGIN_CHANGED : fillAnswer(result, login.site);
 }
+
+const LOGIN_CHANGED = {
+  card: "note",
+  code: "loginChanged",
+  text: "That login changed or was removed since you asked, so nothing was typed. Ask again with the current login from the account data.",
+} as const;
