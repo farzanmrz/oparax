@@ -99,6 +99,39 @@ async function bouncedPerson(bot: Bot, message: Message, text: string): Promise<
   return data.find((person) => person.email && lower.has(person.email.toLowerCase()))?.id ?? null;
 }
 
+/**
+ * Discards this person's follow-up drafts that no follow-up row links. Writing a follow-up and
+ * linking it are two writes, so a try that stopped between them leaves a draft that the cancel of
+ * its follow-up (a reply, a bounce, the try limit) never reaches.
+ */
+export async function discardUnlinkedFollowUps(userId: string, personId: string): Promise<void> {
+  const admin = createAdminClient();
+  const { data: drafts, error } = await admin
+    .from("emails")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("person_id", personId)
+    .eq("kind", "follow_up")
+    .eq("status", "draft");
+  if (error) fail("follow-up drafts read", error);
+  if (drafts.length === 0) return;
+  const ids = drafts.map((draft) => draft.id);
+  const { data: linked, error: linkedError } = await admin
+    .from("follow_ups")
+    .select("follow_up_email_id")
+    .in("follow_up_email_id", ids);
+  if (linkedError) fail("follow-up links read", linkedError);
+  const kept = new Set(linked.map((row) => row.follow_up_email_id));
+  const loose = ids.filter((id) => !kept.has(id));
+  if (loose.length === 0) return;
+  const { error: discardError } = await admin
+    .from("emails")
+    .update({ status: "discarded" })
+    .in("id", loose)
+    .eq("status", "draft");
+  if (discardError) fail("follow-up drafts discard", discardError);
+}
+
 async function store(
   bot: Bot,
   row: {
@@ -128,6 +161,8 @@ async function store(
   });
   if (error) fail("write", error);
   if (data !== "duplicate" && row.kind === "reply") track("reply_received", {}, bot.user_id);
+  if (row.personId && row.kind !== "other")
+    await discardUnlinkedFollowUps(bot.user_id, row.personId);
 }
 
 /** One received message, from the webhook or the inbox sync. The bot comes from the inbox id. */

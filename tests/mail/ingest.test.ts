@@ -167,6 +167,21 @@ describe("received mail", () => {
     );
   });
 
+  test("a reply discards a follow-up draft no follow-up links, and keeps a linked one", async () => {
+    const draft = {
+      bot_id: BOT,
+      user_id: USER,
+      person_id: JANE,
+      kind: "follow_up",
+      status: "draft",
+    };
+    db.rows("emails").push({ ...draft, id: "loose" }, { ...draft, id: "linked" });
+    db.rows("follow_ups").push({ id: "fu-1", follow_up_email_id: "linked", status: "drafted" });
+    await ingestMessage(message({ thread_id: "thr-1" }));
+    expect(db.find("emails", "loose")?.status).toBe("discarded");
+    expect(db.find("emails", "linked")?.status).toBe("draft");
+  });
+
   test("a repeated message is not counted as a second reply", async () => {
     await ingestMessage(message({ thread_id: "thr-1" }));
     await ingestMessage(message({ thread_id: "thr-1" }));

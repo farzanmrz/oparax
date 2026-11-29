@@ -32,6 +32,7 @@ const syncBotInbox = vi.fn();
 const startTimerSession = vi.fn();
 const overCap = vi.fn();
 const reportServerException = vi.fn();
+const discardUnlinkedFollowUps = vi.fn();
 
 /** The `or(...)` text processDue passes: unclaimed, or a claim that ended before that moment. */
 function claimable(orText: string): boolean {
@@ -114,7 +115,10 @@ vi.mock("@/lib/supabase/admin", () => ({
     },
   }),
 }));
-vi.mock("@/lib/mail/ingest", () => ({ syncBotInbox: (...a: unknown[]) => syncBotInbox(...a) }));
+vi.mock("@/lib/mail/ingest", () => ({
+  syncBotInbox: (...a: unknown[]) => syncBotInbox(...a),
+  discardUnlinkedFollowUps: (...a: unknown[]) => discardUnlinkedFollowUps(...a),
+}));
 vi.mock("@/lib/agent/session", () => ({
   startTimerSession: (...a: unknown[]) => startTimerSession(...a),
 }));
@@ -151,6 +155,7 @@ beforeEach(() => {
   startTimerSession.mockReset().mockResolvedValue(undefined);
   overCap.mockReset().mockResolvedValue(false);
   reportServerException.mockReset();
+  discardUnlinkedFollowUps.mockReset().mockResolvedValue(undefined);
 });
 
 describe("a due follow-up", () => {
@@ -263,6 +268,8 @@ describe("a due follow-up that must not be written", () => {
     await processDue({});
     expect(startTimerSession).not.toHaveBeenCalled();
     expect(row).toMatchObject({ status: "cancelled", cancel_reason: "failed" });
+    expect(discardUnlinkedFollowUps).toHaveBeenCalledWith(USER, PERSON);
+    expect(reportServerException).not.toHaveBeenCalled();
   });
 });
 

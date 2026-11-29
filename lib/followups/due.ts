@@ -3,7 +3,7 @@ import "server-only";
 import { startTimerSession } from "@/lib/agent/session";
 import { track } from "@/lib/analytics/events";
 import { JOB_MINUTES, MAX_TIMER_TRIES, TIMER_RETRY_HOURS } from "@/lib/limits";
-import { syncBotInbox } from "@/lib/mail/ingest";
+import { discardUnlinkedFollowUps, syncBotInbox } from "@/lib/mail/ingest";
 import { reportServerException } from "@/lib/observability/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
@@ -54,6 +54,7 @@ async function cancel(row: Due, reason: "reply" | "bounce" | "failed"): Promise<
   });
   if (error) fail("cancel", error);
   track("follow_up_cancelled", { reason }, row.user_id);
+  await discardUnlinkedFollowUps(row.user_id, row.person_id);
 }
 
 /** Whether the person's address bounced or is suppressed, so nothing may be written to it. */
