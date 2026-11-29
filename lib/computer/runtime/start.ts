@@ -69,6 +69,9 @@ if ! chrome_up; then
 fi
 proxy_up() { [[ $(curl --silent --fail --max-time 2 http://127.0.0.1:6081/healthz 2>/dev/null) == "ready $release" ]]; }
 if ! proxy_up; then
+  # A machine restored from a snapshot can keep the owner's control file from before it slept; no
+  # owner holds this machine before its proxy is up, so the bot is not locked out.
+  rm -f -- "$state/owner-control"
   # A proxy from an earlier release keeps the port; replace it with this one.
   pkill -f -- "/\.oparax-runtime-[0-9a-f]*/proxy\.cjs" || true
   for _ in {1..20}; do curl --silent --max-time 1 http://127.0.0.1:6081/healthz >/dev/null 2>&1 || break; sleep .25; done

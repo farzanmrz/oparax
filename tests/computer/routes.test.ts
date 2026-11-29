@@ -140,6 +140,14 @@ describe("take control", () => {
     expect(writes).toEqual(["epochs/5", "rm owner-control", "grant observe -"]);
   });
 
+  test("hand back frees a live machine that is not counted as running, and answers no view", async () => {
+    liveSandbox.mockResolvedValue({});
+    runningComputer.mockResolvedValue(null);
+    const answer = await routes.control.POST(post({ take: false, epoch: 4 }), params);
+    expect(await answer.json()).toEqual({ ok: true, epoch: 5 });
+    expect(writes).toEqual(["epochs/5", "rm owner-control"]);
+  });
+
   test("hand back on a sleeping machine writes nothing into it", async () => {
     const answer = await routes.control.POST(post({ take: false, epoch: 4 }), params);
     expect(await answer.json()).toEqual({ ok: true, epoch: 5 });

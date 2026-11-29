@@ -69,13 +69,17 @@ export async function POST(request: Request, { params }: Params) {
       noStore,
     );
   }
-  // Any machine that runs learns of the hand back, so a control grant still unredeemed is refused.
+  // Any machine that runs learns of the hand back, so a control grant still unredeemed is refused,
+  // and loses the owner's file, which closes every control socket so the bot can act again. That
+  // holds even when the machine is not counted as running, so the bot is never left locked out.
   const live = await liveSandbox(bot.id);
-  if (live) await markEpoch(live, moved);
+  if (live) {
+    await markEpoch(live, moved);
+    await removeState(live, "owner-control");
+  }
+  // Running decides only whether the answer carries a view to watch.
   const running = live ? await runningComputer(bot) : null;
   if (!running) return NextResponse.json({ ok: true, epoch: moved }, noStore);
-  // Removing the file closes every control socket, and the bot can act again.
-  await removeState(running.vm, "owner-control");
   const { grant, expiresAt } = await makeGrant(running.vm, "observe");
   return NextResponse.json(
     { ok: true, endpoint: running.endpoint, grant, expiresAt, epoch: moved },
