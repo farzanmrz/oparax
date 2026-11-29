@@ -32,6 +32,11 @@ describe("one spelling per page", () => {
     expect(pageKey(raw)).toBe(key);
   });
 
+  test("a trailing slash before a query is the same page", () => {
+    expect(pageKey("https://acme.com/team/?page=2")).toBe(pageKey("https://acme.com/team?page=2"));
+    expect(pageKey("https://acme.com/?q=1")).toBe(pageKey("https://acme.com?q=1"));
+  });
+
   test("text that is not an address has no key", () => {
     expect(pageKey("not a url")).toBeNull();
   });

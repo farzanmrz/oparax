@@ -19,10 +19,10 @@ export function pageKey(raw: string): string | null {
   }
   const host = url.hostname.toLowerCase().replace(/^www\./, "");
   url.hostname = host;
-  url.hash = "";
   // A LinkedIn profile is the same page whatever tracking query it carries.
   if (isLinkedIn(host)) url.search = "";
-  return url.toString().replace(/\/+$/, "");
+  // Built by hand because URL always writes the root path as "/", before a query too.
+  return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, "")}${url.search}`;
 }
 
 /** Keeps the text a bot actually read, for the evidence check (shared.md S17). */

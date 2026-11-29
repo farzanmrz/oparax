@@ -38,6 +38,9 @@ export async function showPerson(
     evidence: [person.evidence] as unknown as Json,
     ...(person.email ? { email: person.email, email_source: "page", email_state: "found" } : {}),
   };
+  // An address taken from an earlier page goes when the new evidence no longer prints it; one
+  // RocketReach verified stays.
+  const dropped = { email: null, email_source: null, email_state: "unknown" };
   const { data, error } = await admin
     .from("people")
     .insert({ bot_id: bot.id, user_id: bot.user_id, identity, status: "shown", ...fields })
@@ -54,7 +57,18 @@ export async function showPerson(
     .eq("status", "shown")
     .select("id");
   if (updateError) fail("update", updateError);
-  if (updated[0]) return { ok: true, id: updated[0].id };
+  if (updated[0]) {
+    if (!person.email) {
+      const { error: dropError } = await admin
+        .from("people")
+        .update(dropped)
+        .eq("id", updated[0].id)
+        .eq("status", "shown")
+        .eq("email_source", "page");
+      if (dropError) fail("address drop", dropError);
+    }
+    return { ok: true, id: updated[0].id };
+  }
   const { data: kept, error: keptError } = await admin
     .from("people")
     .select("status")

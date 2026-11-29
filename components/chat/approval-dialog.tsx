@@ -48,8 +48,8 @@ export function ApprovalDialog({
   async function answer(choice: "once" | "always" | "deny") {
     if (!current) return;
     setPending(choice);
-    await decide(current.interactionId, choice !== "deny");
-    // Always allow approves this call first, then remembers the login for this bot.
+    // Always allow remembers the login for this bot before approving this call, so the approval
+    // is counted as always rather than once (agent/channels/eve.ts).
     if (choice === "always" && login) {
       await postJson(
         `/api/bots/${state.bot.id}/vault/grants`,
@@ -57,6 +57,7 @@ export function ApprovalDialog({
         "PUT",
       );
     }
+    await decide(current.interactionId, choice !== "deny");
     setPending(null);
   }
 

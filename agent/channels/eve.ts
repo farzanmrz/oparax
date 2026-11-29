@@ -8,6 +8,7 @@ import { createOperationOf, ticketAdmits } from "@/lib/agent/ticket-auth";
 import { track } from "@/lib/analytics/events";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { overCap } from "@/lib/usage/ledger";
+import { hasGrant, loginDecision, signInInputSchema } from "@/lib/vault/grants";
 
 /** The earlier conversation a replacement session imports; older turns stay in the database. */
 const HISTORY_LIMIT = 200;
@@ -211,13 +212,15 @@ export default eveChannel({
       await setBot(owner, { open_interactions: interactionsOf(ctx) });
       const { outcome } = event.data;
       if (outcome !== "accepted" && outcome !== "declined") return;
-      const tool = interaction(ctx.view, event.data.interactionId)?.call?.name;
+      const call = interaction(ctx.view, event.data.interactionId)?.call;
+      const tool = call?.name;
       if (tool === "sign_in") {
-        track(
-          "login_decided",
-          { decision: outcome === "accepted" ? "once" : "deny" },
-          owner.userId,
-        );
+        const input = signInInputSchema.safeParse(call?.input);
+        const granted =
+          outcome === "accepted" && input.success
+            ? await hasGrant(owner.userId, owner.botId, input.data.loginId)
+            : false;
+        track("login_decided", { decision: loginDecision(outcome, granted) }, owner.userId);
       } else if (tool === "find_email") {
         track(
           "lookup_decided",

@@ -308,4 +308,29 @@ describe("a timer session", () => {
     expect(newEmails()).toEqual([]);
     expect(replyToMessage).not.toHaveBeenCalled();
   });
+
+  test("an inbox that could not be checked for a reply writes nothing", async () => {
+    setup("auto");
+    listMessages.mockResolvedValue({ ok: false, kind: "unclear", status: 500, code: null });
+    await write("timer", followUp);
+    expect(newEmails()).toEqual([]);
+    expect(replyToMessage).not.toHaveBeenCalled();
+    expect(db.find("follow_ups", FOLLOW_UP)?.status).toBe("scheduled");
+  });
+
+  test("a follow-up stranded between its two writes is linked on the next try", async () => {
+    setup("ask");
+    db.fail("follow_ups", "update");
+    await write("timer", followUp).catch(() => null);
+    expect(newEmails()).toHaveLength(1);
+    expect(db.find("follow_ups", FOLLOW_UP)?.status).toBe("scheduled");
+
+    await write("timer", { ...followUp, body: "A second try" });
+    const [draft] = newEmails();
+    expect(newEmails()).toHaveLength(1);
+    expect(db.find("follow_ups", FOLLOW_UP)).toMatchObject({
+      status: "drafted",
+      follow_up_email_id: draft.id,
+    });
+  });
 });

@@ -381,3 +381,82 @@ describe("settling an unconfirmed email", () => {
     expect(stored().status).toBe("failed");
   });
 });
+
+describe("repeating an uncertain send", () => {
+  const ATTEMPT = "88888888-8888-4888-8888-888888888888";
+  const inWindow = (patch: Row = {}) =>
+    email({
+      status: "unconfirmed",
+      attempt: ATTEMPT,
+      claimed_at: "2026-11-29T11:00:00Z",
+      ...patch,
+    });
+  const listing = (attempts: string[]) =>
+    listMessages.mockResolvedValue({
+      ok: true,
+      value: {
+        messages: attempts.map((attempt, i) => ({
+          message_id: `m-${i}`,
+          thread_id: "thr",
+          headers: { "X-Oparax-Attempt": attempt },
+        })),
+        next_page_token: null,
+      },
+    });
+
+  test("the provider's limit on the repeat leaves it unconfirmed, never a draft to send again", async () => {
+    const row = inWindow();
+    setup({ email: row });
+    sendMessage.mockResolvedValue(refused("definite", 403, "limit_exceeded"));
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(stored()).toMatchObject({ status: "unconfirmed", held: null });
+  });
+
+  test("no repeat goes to an address suppressed since; a match in the sent mail still finishes it", async () => {
+    const row = inWindow();
+    setup({
+      email: row,
+      extra: { suppressed_addresses: [{ user_id: USER, address: "jane@acme.com" }] },
+    });
+    listing([ATTEMPT]);
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored().status).toBe("sent");
+  });
+
+  test("no repeat goes to an address suppressed since, and without a match it stays unconfirmed", async () => {
+    const row = inWindow();
+    setup({
+      email: row,
+      extra: { suppressed_addresses: [{ user_id: USER, address: "jane@acme.com" }] },
+    });
+    listing([]);
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored().status).toBe("unconfirmed");
+  });
+
+  test("no follow-up repeat goes out after the person replied", async () => {
+    const row = inWindow({ kind: "follow_up", origin: "timer", in_reply_to: "first-msg" });
+    setup({
+      email: row,
+      extra: {
+        follow_ups: [{ id: "fu", email_id: FIRST, follow_up_email_id: EMAIL, status: "drafted" }],
+        inbound_messages: [
+          {
+            id: "in-1",
+            bot_id: BOT,
+            person_id: PERSON,
+            kind: "reply",
+            received_at: "2026-11-29T11:30:00Z",
+          },
+        ],
+      },
+    });
+    db.rows("emails").push(email({ id: FIRST, status: "sent", sent_at: "2026-11-26T12:00:00Z" }));
+    listing([]);
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(replyToMessage).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+});

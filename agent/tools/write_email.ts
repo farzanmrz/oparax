@@ -121,6 +121,31 @@ async function insertDraft(bot: Bot, to: string, draft: Draft): Promise<string |
   return data.id;
 }
 
+/**
+ * The draft follow-up of this person that no follow-up row links. Writing a follow-up and linking it
+ * are two writes, and only a try that stopped between them leaves one.
+ */
+async function strandedFollowUp(bot: Bot, personId: string): Promise<string | null> {
+  const admin = createAdminClient();
+  const { data: draft, error } = await admin
+    .from("emails")
+    .select("id")
+    .eq("bot_id", bot.id)
+    .eq("person_id", personId)
+    .eq("kind", "follow_up")
+    .eq("status", "draft")
+    .maybeSingle();
+  if (error) fail("stranded read", error);
+  if (!draft) return null;
+  const { data: linked, error: linkedError } = await admin
+    .from("follow_ups")
+    .select("id")
+    .eq("follow_up_email_id", draft.id)
+    .maybeSingle();
+  if (linkedError) fail("stranded link read", linkedError);
+  return linked ? null : draft.id;
+}
+
 const writeEmail = defineTool({
   description: [
     "Writes an email from this bot's inbox to one saved person, as a draft on a card in the chat, and sends it at once when the bot's trust is auto.",
@@ -185,8 +210,11 @@ const writeEmail = defineTool({
       };
     } else {
       const firstEmailId = idSchema.safeParse(input.firstEmailId);
-      // A reply that arrived since the last sync cancels the follow-up before it is written.
-      if (firstEmailId.success) await syncBotInbox(bot);
+      // A reply that arrived since the last sync cancels the follow-up before it is written, so an
+      // inbox that could not be checked writes nothing; the follow-up is tried again later.
+      if (firstEmailId.success && !(await syncBotInbox(bot))) {
+        return "Nothing was written: the inbox could not be checked for a reply. Stop.";
+      }
       const target = firstEmailId.success
         ? await followUpTarget(bot, ctx.session.id, firstEmailId.data)
         : null;
@@ -222,7 +250,10 @@ const writeEmail = defineTool({
       };
     }
 
-    const emailId = await insertDraft(bot, to, draft);
+    // A follow-up written by an earlier try that stopped before linking it is linked now instead.
+    const emailId =
+      (await insertDraft(bot, to, draft)) ??
+      (followUpId ? await strandedFollowUp(bot, draft.personId) : null);
     if (!emailId) {
       return `Nothing was written: a ${draft.kind === "first" ? "first email" : "follow-up"} to this person already exists in the records.`;
     }

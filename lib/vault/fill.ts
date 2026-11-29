@@ -14,16 +14,17 @@ import { readLogin, type StoredLogin } from "@/lib/vault/logins";
 
 type BotRef = Pick<Tables<"bots">, "id" | "user_id">;
 
-/** True when the page's host is the login's site or one of its subdomains. */
+/** True when the page is https on the login's site or one of its subdomains. */
 export function onSite(url: string | undefined, site: string): boolean {
   if (!url) return false;
-  let host: string;
+  let parsed: URL;
   try {
-    host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    parsed = new URL(url);
   } catch {
     return false;
   }
-  return host === site || host.endsWith(`.${site}`);
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  return parsed.protocol === "https:" && (host === site || host.endsWith(`.${site}`));
 }
 
 async function setFilling(botId: string, filling: boolean): Promise<void> {

@@ -77,10 +77,8 @@ export async function createBot(
     })
     .select("id")
     .single();
-  if (data) {
-    track("bot_created", {}, userId);
-    return { ok: true, id: data.id };
-  }
+  // bot_created is counted once its inbox exists (lib/mail/inbox.ts, mail.md), not here.
+  if (data) return { ok: true, id: data.id };
   // The unique index allows one bot in setup per account: a second press lands on the first.
   if (error?.code === "23505") {
     const winner = await botInSetup(userId);

@@ -2,7 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { track } from "@/lib/analytics/events";
-import { getMessage, listMessages, type Message } from "@/lib/mail/agentmail";
+import { getMessage, listMessages, type Message, type MessageItem } from "@/lib/mail/agentmail";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
 
@@ -209,6 +209,10 @@ export async function syncBotInbox(bot: Bot): Promise<boolean> {
   if (error) fail("newest read", error);
   const after = newest[0]?.received_at ?? bot.created_at;
 
+  // The listing comes newest first. It is read whole before anything is stored, and the new mail is
+  // stored oldest first, so a sync that stops part way never stores a message newer than one it
+  // skipped: the next sync starts after the newest stored message and would never see that one.
+  const fresh: MessageItem[] = [];
   let pageToken: string | undefined;
   do {
     const page = await listMessages(bot.inbox_id, { labels: ["received"], after, pageToken });
@@ -224,13 +228,15 @@ export async function syncBotInbox(bot: Bot): Promise<boolean> {
       if (knownError) fail("known read", knownError);
       for (const row of known) seen.add(row.id);
     }
-    for (const item of page.value.messages) {
-      if (seen.has(item.message_id)) continue;
-      const full = await getMessage(bot.inbox_id, item.message_id);
-      if (!full.ok) return false;
-      await ingestMessage(full.value);
-    }
+    fresh.push(...page.value.messages.filter((item) => !seen.has(item.message_id)));
     pageToken = page.value.next_page_token ?? undefined;
   } while (pageToken);
+
+  fresh.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  for (const item of fresh) {
+    const full = await getMessage(bot.inbox_id, item.message_id);
+    if (!full.ok) return false;
+    await ingestMessage(full.value);
+  }
   return true;
 }

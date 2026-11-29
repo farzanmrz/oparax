@@ -40,13 +40,17 @@ for (const [network, prefix] of [
 ] as const) {
   blocked.addSubnet(network, prefix, "ipv4");
 }
+// No `::ffff:0:0/96` entry: Node's BlockList judges an IPv4-mapped address by the IPv4 rules above,
+// and that entry matches every IPv4 address too. 6to4 and Teredo are refused whole, because each can
+// carry a private IPv4 address inside it.
 for (const [network, prefix] of [
   ["::", 128],
   ["::1", 128],
-  ["::ffff:0:0", 96],
   ["64:ff9b::", 96],
   ["100::", 64],
+  ["2001::", 32],
   ["2001:db8::", 32],
+  ["2002::", 16],
   ["fc00::", 7],
   ["fe80::", 10],
   ["ff00::", 8],

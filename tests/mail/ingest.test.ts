@@ -13,7 +13,7 @@ vi.mock("@/lib/mail/agentmail", () => ({
   listMessages: (...a: unknown[]) => listMessages(...a),
 }));
 
-const { ingestBounce, ingestMessage } = await import("@/lib/mail/ingest");
+const { ingestBounce, ingestMessage, syncBotInbox } = await import("@/lib/mail/ingest");
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const BOT = "33333333-3333-4333-8333-333333333333";
@@ -177,5 +177,75 @@ describe("bounce event", () => {
       recipients: [],
     });
     expect(stored()).toEqual([]);
+  });
+});
+
+describe("the inbox sync", () => {
+  // The provider's received mail, served newest first, two to a page, after the given time.
+  const mailbox = [
+    { message_id: "m1", timestamp: "2026-11-29T08:00:00Z" },
+    { message_id: "m2", timestamp: "2026-11-29T09:00:00Z" },
+    { message_id: "m3", timestamp: "2026-11-29T10:00:00Z" },
+  ];
+  function serve() {
+    listMessages.mockImplementation(
+      async (_inbox: string, query: { after?: string; pageToken?: string }) => {
+        const newer = mailbox
+          .filter((m) => !query.after || m.timestamp > query.after)
+          .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+        const start = Number(query.pageToken ?? 0);
+        const items = newer
+          .slice(start, start + 2)
+          .map((m) => message({ ...m, from: "jane@acme.com" }));
+        return {
+          ok: true,
+          value: {
+            messages: items,
+            next_page_token: start + 2 < newer.length ? String(start + 2) : null,
+          },
+        };
+      },
+    );
+  }
+  const readyBot = {
+    id: BOT,
+    user_id: USER,
+    inbox_id: "inbox-1",
+    inbox_state: "ready",
+    created_at: "2026-11-01T00:00:00Z",
+  } as never;
+
+  test("a sync that stops part way loses no older reply", async () => {
+    serve();
+    getMessage.mockImplementation(async (_inbox: string, id: string) =>
+      id === "m2"
+        ? { ok: false, kind: "unclear", status: 500, code: null }
+        : {
+            ok: true,
+            value: message({ ...mailbox.find((m) => m.message_id === id), from: "jane@acme.com" }),
+          },
+    );
+    // received_at is what the next sync starts after.
+    db.on("sb_ingest_message", (args) => {
+      stored().push({
+        id: args.p_id,
+        bot_id: BOT,
+        kind: args.p_kind,
+        received_at: args.p_received_at,
+      });
+      return "inserted";
+    });
+    expect(await syncBotInbox(readyBot)).toBe(false);
+
+    getMessage.mockImplementation(async (_inbox: string, id: string) => ({
+      ok: true,
+      value: message({ ...mailbox.find((m) => m.message_id === id), from: "jane@acme.com" }),
+    }));
+    expect(await syncBotInbox(readyBot)).toBe(true);
+    expect(
+      stored()
+        .map((row) => row.id)
+        .sort(),
+    ).toEqual(["m1", "m2", "m3"]);
   });
 });

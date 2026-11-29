@@ -14,15 +14,10 @@ export default defineAgent({
     // prompt has no screen here.
     sessionUsage: false,
   },
-  // Search belongs to bot sessions. Eve's docs say provider-executed tools are not gated by this
-  // policy (tools/human-in-the-loop.md), so the memory and timer prompts also say not to search.
-  approval: ({ session, toolName }) => {
-    if (toolName !== "web_search") return undefined;
-    const mode = session.auth.current?.attributes.mode;
-    return mode === "memory" || mode === "timer"
-      ? { type: "denied", reason: "Search is not available in this conversation." }
-      : undefined;
-  },
+  // No approval policy keeps search out of memory and timer sessions: the Gateway runs web_search
+  // itself (a provider-executed tool in @ai-sdk/gateway), and Eve's agent policy does not gate
+  // provider-executed tools (tools/human-in-the-loop.md, "Gate every call from one policy"). The
+  // memory and timer prompts say not to search, and a search made anyway is counted in the ledger.
   experimental: {
     workflow: {
       // Private sessions otherwise request deletion when they end, and a finished conversation's

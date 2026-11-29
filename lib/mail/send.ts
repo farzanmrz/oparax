@@ -171,6 +171,13 @@ export function outgoingMessage(email: Email): {
   };
 }
 
+async function stillWanted(email: Email): Promise<boolean> {
+  return (
+    (await recipientStillOk(email)) &&
+    (email.kind !== "follow_up" || (await followUpStillDue(email)))
+  );
+}
+
 /** One call to AgentMail: the reply call when the email answers a message, else a new email. */
 function deliver(bot: Bot, email: Email): Promise<Mail<Sent>> {
   const attempt = email.attempt ?? "";
@@ -205,7 +212,9 @@ async function record(email: Email, answer: Mail<Sent>, by: "owner" | "bot"): Pr
     return { ok: true };
   }
   if (outcome.next === "held") {
-    await settle(email, { status: "draft", held: "mail_cap" }, ["sending", "unconfirmed"]);
+    // Only a send that was never in doubt goes back to a draft: a draft is sent again under a new
+    // key, which could deliver an uncertain send twice. An unconfirmed one stays unconfirmed.
+    await settle(email, { status: "draft", held: "mail_cap" }, ["sending"]);
     return { ok: false, error: "mailCapReached" };
   }
   if (outcome.next === "failed") {
@@ -318,7 +327,10 @@ async function findInSentMail(bot: Bot, email: Email): Promise<Sent | "absent" |
 export async function settleUnconfirmed(bot: Bot, email: Email): Promise<void> {
   if (email.status !== "unconfirmed" || !email.attempt || !bot.inbox_id) return;
   const claimedAt = email.claimed_at ? Date.parse(email.claimed_at) : 0;
-  if (Date.now() - claimedAt < IDEMPOTENCY_WINDOW_MS) {
+  const inWindow = Date.now() - claimedAt < IDEMPOTENCY_WINDOW_MS;
+  // A repeat delivers the email if the first call never reached AgentMail, so it is made only while
+  // the email is still wanted: the address not suppressed since, no reply to a follow-up since.
+  if (inWindow && (await stillWanted(email))) {
     const answer = await deliver(bot, email);
     // 409 is a request still in flight or a changed payload; both stay unconfirmed.
     if (answer.ok || answer.kind === "definite") await record(email, answer, "bot");
@@ -327,6 +339,8 @@ export async function settleUnconfirmed(bot: Bot, email: Email): Promise<void> {
   const found = await findInSentMail(bot, email);
   if (found === "unknown") return;
   if (found === "absent") {
+    // Inside the window a send still in flight may not be listed yet.
+    if (inWindow) return;
     await settle(email, { status: "failed", error: "notSent" }, ["unconfirmed"]);
     track("email_failed", {}, email.user_id);
     return;

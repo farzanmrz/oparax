@@ -79,6 +79,26 @@ describe("which network addresses are public", () => {
     expect(isPublic("2606:4700:4700::1111")).toBe(true);
   });
 
+  test.each(["8.8.8.8", "1.1.1.1", "93.184.215.14", "::ffff:8.8.8.8"])(
+    "the public IPv4 address %s is allowed",
+    (address) => {
+      expect(isPublic(address)).toBe(true);
+    },
+  );
+
+  test("a page at a public IPv4 address is fetched, not blocked", async () => {
+    answer(200, { "content-type": "text/html" }, PAGE);
+    expect(await fetchPublic("https://8.8.8.8/")).toMatchObject({ ok: true });
+  });
+
+  test.each([
+    ["6to4 carrying 10.0.0.1", "2002:a00:1::1"],
+    ["6to4 carrying 127.0.0.1", "2002:7f00:1::"],
+    ["Teredo", "2001:0:4136:e378:8000:63bf:3fff:fdd2"],
+  ])("a tunnel address (%s) is blocked", (_name, address) => {
+    expect(isPublic(address)).toBe(false);
+  });
+
   test.each([
     "https://127.0.0.1/",
     "https://169.254.169.254/latest/meta-data",

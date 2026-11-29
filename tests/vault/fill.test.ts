@@ -107,3 +107,18 @@ describe("answers to the model", () => {
     }
   });
 });
+
+describe("https only", () => {
+  test("a page on the login's site over plain http is not on the site", () => {
+    expect(onSite("http://www.linkedin.com/login", "linkedin.com")).toBe(false);
+  });
+
+  test("on the site over plain http: the https site is opened before anything is typed", async () => {
+    drive
+      .mockResolvedValueOnce({ ok: true, url: "http://www.linkedin.com/login" })
+      .mockResolvedValueOnce({ ok: true, url: "https://www.linkedin.com/" });
+    await fillLogin(BOT, LOGIN);
+    expect(drive).toHaveBeenCalledTimes(2);
+    expect(drive).toHaveBeenLastCalledWith(BOT, { cmd: "open", url: "https://linkedin.com/" });
+  });
+});

@@ -57,6 +57,18 @@ export async function hasGrant(
   return !!data;
 }
 
+/**
+ * The `login_decided` value of a settled sign-in approval. Always allow writes the grant before it
+ * approves the call, so an approved call with a grant behind it was Always allow.
+ */
+export function loginDecision(
+  outcome: "accepted" | "declined",
+  granted: boolean,
+): "once" | "always" | "deny" {
+  if (outcome === "declined") return "deny";
+  return granted ? "always" : "once";
+}
+
 /** The two server-made values the model passes to sign_in, both from the account data. */
 export const signInInputSchema = z.object({ loginId: z.uuid(), version: z.int().min(1) }).strict();
 
