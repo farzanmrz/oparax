@@ -16,7 +16,7 @@ disable-model-invocation: true
 
 # QC: review one component or the whole branch, hand the fix list to the builder
 
-The run starts this headless (`claude -p "/qc <N> --integration" --model sonnet --effort medium`) and reads one file back; the owner may also type it. One session, nobody to ask. This skill never builds, never applies findings and never walks journeys. With fixes it writes the list and the result file and hands the list to the builder (owner, September 6: the invocation is the standing approval); with none it records an independent PASS tied to the reviewed commit, because only a QC pass proves a commit, never a fix build's report (owner, September 28). Fix builds always run on Astra High (owner, September 24).
+The run starts this headless (`claude -p "/qc <N> --integration" --model claude-sonnet-5-5 --effort medium`) and reads one file back; the owner may also type it. One session, nobody to ask. This skill never builds, never applies findings and never walks journeys. With fixes it writes the list and the result file and hands the list to the builder (owner, September 6: the invocation is the standing approval); with none it records an independent PASS tied to the reviewed commit, because only a QC pass proves a commit, never a fix build's report (owner, September 28). Fix builds always run on Astra High (owner, September 24).
 
 ## Working style
 
