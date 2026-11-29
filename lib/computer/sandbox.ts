@@ -269,29 +269,9 @@ export async function reachComputer(bot: BotRef, options: ReachOptions = {}): Pr
     if (!(await startRuntime(vm, dir, deadline)))
       throw new Error("computer: the runtime did not start");
 
-    const left = until - Date.now();
-    let extended = false;
-    let capped = false;
-    if (left < COMPUTER_EXTEND_MINUTES * MINUTE && (await overCap(bot.user_id))) {
-      // A slow start can cross the cap; time already paid for stays usable, no more is bought.
-      capped = true;
-    } else if (left < COMPUTER_EXTEND_MINUTES * MINUTE) {
-      extended = true;
-      const added = COMPUTER_IDLE_MINUTES * MINUTE - left;
-      await vm.extendTimeout(added);
-      // The stored stop time is the one the SDK reports after the extension, never our sum.
-      until = (
-        await Sandbox.get({ name: computerName(bot.id), resume: false })
-      ).expiresAt?.getTime();
-      if (!until) throw new Error("computer: the SDK reported no stop time after extending");
-      await recordUsage({
-        userId: bot.user_id,
-        botId: bot.id,
-        kind: "computer",
-        usd: usd(added),
-        basis: "bound",
-      });
-    }
+    const bought = await extendIfShort(bot, vm, until);
+    until = bought.until;
+    const { extended, capped } = bought;
     await writeState(
       vm,
       "config.json",
@@ -342,6 +322,57 @@ export async function reachComputer(bot: BotRef, options: ReachOptions = {}): Pr
     return { ok: false, error: "computerFailed" };
   } finally {
     if (holder) await releaseStart(bot.id, holder);
+  }
+}
+
+/** Short: it covers one reread, one purchase and one more reread of the stop time. */
+const EXTEND_CLAIM_SECONDS = 60;
+
+/**
+ * Buys more time for a computer close to stopping, one caller at a time per computer: a caller
+ * that cannot get the short claim buys nothing. Inside it the SDK's stop time and the cap are read
+ * again, so time another caller just bought is not bought twice. The purchase is counted the
+ * moment it succeeds, before the stop time is read again.
+ */
+async function extendIfShort(
+  bot: BotRef,
+  vm: Sandbox,
+  until: number,
+): Promise<{ until: number; extended: boolean; capped: boolean }> {
+  const short = (stop: number) => stop - Date.now() < COMPUTER_EXTEND_MINUTES * MINUTE;
+  if (!short(until)) return { until, extended: false, capped: false };
+  const admin = createAdminClient();
+  const job = `computer-extend:${bot.id}`;
+  const holder = randomUUID();
+  const { data: held, error } = await admin.rpc("sb_claim_run", {
+    p_job: job,
+    p_run_id: holder,
+    p_ttl_seconds: EXTEND_CLAIM_SECONDS,
+  });
+  if (error || !held) return { until, extended: false, capped: false };
+  const stopTime = async () => {
+    const stop = (await Sandbox.get({ name: computerName(bot.id), resume: false })).expiresAt;
+    if (!stop) throw new Error("computer: the SDK reported no stop time");
+    return stop.getTime();
+  };
+  try {
+    const now = await stopTime();
+    if (!short(now)) return { until: now, extended: false, capped: false };
+    // A slow start can cross the cap; time already paid for stays usable, no more is bought.
+    if (await overCap(bot.user_id)) return { until: now, extended: false, capped: true };
+    const added = COMPUTER_IDLE_MINUTES * MINUTE - (now - Date.now());
+    await vm.extendTimeout(added);
+    await recordUsage({
+      userId: bot.user_id,
+      botId: bot.id,
+      kind: "computer",
+      usd: usd(added),
+      basis: "bound",
+    });
+    // The stored stop time is the one the SDK reports after the extension, never our sum.
+    return { until: await stopTime(), extended: true, capped: false };
+  } finally {
+    await admin.rpc("sb_release_run", { p_job: job, p_run_id: holder });
   }
 }
 

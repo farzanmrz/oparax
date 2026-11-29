@@ -325,3 +325,62 @@ describe("the daily cap on a computer already paid for", () => {
     expect(extendTimeout).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("buying more computer time", () => {
+  const extensions = () =>
+    recordUsage.mock.calls.filter(([row]) => row.basis === "bound" && !row.externalId);
+
+  test("two callers at once buy the time once, and it is counted once", async () => {
+    runningVm(2);
+    const held = new Map<string, string>();
+    db.on("sb_claim_run", (args) => {
+      const job = String(args.p_job);
+      if (held.has(job) && held.get(job) !== args.p_run_id) return false;
+      held.set(job, String(args.p_run_id));
+      return true;
+    });
+    db.on("sb_release_run", (args) => {
+      if (held.get(String(args.p_job)) === args.p_run_id) held.delete(String(args.p_job));
+      return null;
+    });
+    let finish = () => {};
+    extendTimeout.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const first = reachComputer({ id: BOT, user_id: USER });
+    const second = reachComputer({ id: BOT, user_id: USER });
+    await vi.advanceTimersByTimeAsync(100);
+    finish();
+    const results = await Promise.all([first, second]);
+    expect(extendTimeout).toHaveBeenCalledTimes(1);
+    expect(extensions()).toHaveLength(1);
+    expect(results.map((result) => result.ok && result.extended).sort()).toEqual([false, true]);
+  });
+
+  test("a failing reread before buying buys nothing", async () => {
+    runningVm(2);
+    get.mockRejectedValueOnce(new Error("sdk down"));
+    expect(await reachComputer({ id: BOT, user_id: USER })).toEqual({
+      ok: false,
+      error: "computerFailed",
+    });
+    expect(extendTimeout).not.toHaveBeenCalled();
+    expect(extensions()).toHaveLength(0);
+  });
+
+  test("time bought is counted even when the stop time cannot be read again after", async () => {
+    const vm = runningVm(2);
+    get.mockResolvedValueOnce(vm).mockRejectedValueOnce(new Error("sdk down"));
+    expect(await reachComputer({ id: BOT, user_id: USER })).toEqual({
+      ok: false,
+      error: "computerFailed",
+    });
+    expect(extendTimeout).toHaveBeenCalledTimes(1);
+    expect(extensions()).toHaveLength(1);
+    // The extension's claim is released either way.
+    expect(db.rpc.mock.calls.filter(([name]) => name === "sb_release_run")).toHaveLength(1);
+  });
+});
