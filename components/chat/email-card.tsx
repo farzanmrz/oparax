@@ -85,9 +85,12 @@ export function EmailCard({ emailId }: { readonly emailId: string }) {
     } else {
       setNotice(codeText(result.error) ?? codes.notSent);
     }
-    await refresh();
+    const fresh = await refresh();
+    // The editor moves to the newer version only once it has been read; a failed read keeps the
+    // version it had, so the next Save is refused again rather than overwriting the newer one.
     if (action === "edit" && !result.ok && result.error === "stale") {
-      setEditing((now) => (now ? { ...now, version: null, stale: true } : now));
+      if (fresh) setEditing((now) => (now ? { ...now, version: null, stale: true } : now));
+      else setNotice(chat.readFailed);
     }
     setPending(null);
   }

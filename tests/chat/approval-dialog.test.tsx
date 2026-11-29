@@ -17,10 +17,16 @@ const signIn = {
 };
 
 let afterReread: (typeof LOGIN)[];
+// Each read's outcome in turn; a read with none left succeeds.
+let readResults: boolean[];
 
 function Harness() {
   const [logins, setLogins] = useState<(typeof LOGIN)[]>([]);
-  const reread = useCallback(async () => setLogins(afterReread), []);
+  const reread = useCallback(async () => {
+    const fresh = readResults.shift() ?? true;
+    if (fresh) setLogins(afterReread);
+    return fresh;
+  }, []);
   const state = { bot: { id: "b-1" }, logins } as never;
   return (
     <ChatCardsContext.Provider
@@ -36,6 +42,7 @@ const named = (label: string) => buttons().find((b) => b.textContent === label);
 
 let container: HTMLDivElement;
 beforeEach(() => {
+  readResults = [];
   container = document.createElement("div");
   document.body.append(container);
 });
@@ -63,6 +70,20 @@ describe("the sign-in popup", () => {
     expect(named(chat.alwaysAllow)?.hasAttribute("disabled")).toBe(true);
     expect(named(chat.allowOnce)?.hasAttribute("disabled")).toBe(true);
     expect(named(chat.deny)?.hasAttribute("disabled")).toBe(false);
+    act(() => root.unmount());
+  });
+
+  test("a failed read never says the login is gone, and can be tried again", async () => {
+    afterReread = [];
+    readResults = [false];
+    const root = createRoot(container);
+    await act(async () => root.render(<Harness />));
+    expect(document.body.textContent).not.toContain(chat.loginGone);
+    expect(document.body.textContent).toContain(chat.readFailed);
+    expect(named(chat.allowOnce)?.hasAttribute("disabled")).toBe(true);
+    await act(async () => named(chat.tryAgain)?.click());
+    expect(document.body.textContent).toContain(chat.loginGone);
+    expect(named(chat.tryAgain)).toBeUndefined();
     act(() => root.unmount());
   });
 });

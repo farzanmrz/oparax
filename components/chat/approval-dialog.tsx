@@ -50,29 +50,30 @@ export function ApprovalDialog({
 }: {
   readonly interactions: readonly Interaction[];
   readonly decide: Decide;
-  /** Reads the state again; run once for each request as it opens. */
-  readonly reread?: () => Promise<void>;
+  /** Reads the state again, true once fresh state arrived; run once for each request as it opens. */
+  readonly reread?: () => Promise<boolean>;
 }) {
   const { state, refresh } = useChatCards();
   const [pending, setPending] = useState<"once" | "always" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The request whose state has been read again since it opened.
-  const [checked, setChecked] = useState<string | null>(null);
+  // The request whose state has been read again since it opened, and whether that read succeeded.
+  const [checked, setChecked] = useState<{ id: string; fresh: boolean } | null>(null);
+  const [tries, setTries] = useState(0);
   const current = interactions.find((item) => item.request.kind === "approval" && !item.answer);
   const currentId = current?.interactionId ?? null;
 
   useEffect(() => {
     if (!currentId) return;
     let live = true;
-    const done = () => {
-      if (live) setChecked(currentId);
+    const done = (fresh: boolean) => {
+      if (live) setChecked({ id: currentId, fresh });
     };
-    if (reread) reread().then(done, done);
-    else done();
+    if (reread) reread().then(done, () => done(false));
+    else done(true);
     return () => {
       live = false;
     };
-  }, [currentId, reread]);
+  }, [currentId, reread, tries]);
 
   if (!current) return null;
 
@@ -82,7 +83,10 @@ export function ApprovalDialog({
   // A sign-in is answered only once its login is known: its name, its LinkedIn warning and the
   // grant behind Always allow all come from it.
   const waitingForLogin = tool === "sign_in" && !login;
-  const loginGone = waitingForLogin && checked === current.interactionId;
+  // The login is called gone only after a read that succeeded; a failed read can be tried again.
+  const read = checked?.id === current.interactionId ? checked : null;
+  const loginGone = waitingForLogin && read?.fresh === true;
+  const readFailed = waitingForLogin && read?.fresh === false;
 
   async function answer(choice: "once" | "always" | "deny") {
     if (!current) return;
@@ -158,12 +162,23 @@ export function ApprovalDialog({
         {linkedin ? (
           <p className="text-[13px] text-[var(--caution)]">{codes.linkedinWarning}</p>
         ) : null}
-        {error || loginGone ? (
+        {error || loginGone || readFailed ? (
           <p role="alert" className="text-[13px] text-[var(--error)]">
-            {error ?? chat.loginGone}
+            {error ?? (loginGone ? chat.loginGone : chat.readFailed)}
           </p>
         ) : null}
         <DialogFooter className="gap-2">
+          {readFailed ? (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setChecked(null);
+                setTries((count) => count + 1);
+              }}
+            >
+              {chat.tryAgain}
+            </Button>
+          ) : null}
           <Button variant="ghost" onClick={() => answer("deny")} disabled={pending !== null}>
             {pending === "deny" ? <Spinner data-icon="inline-start" /> : null}
             {chat.deny}

@@ -80,20 +80,38 @@ export async function postJson(path: string, body?: unknown, method = "POST"): P
  */
 export function useBotState(initial: BotState) {
   const [state, setState] = useState(initial);
-  const inFlight = useRef(false);
+  const running = useRef<Promise<boolean> | null>(null);
+  const queued = useRef<Promise<boolean> | null>(null);
   const botId = initial.bot.id;
 
-  const refresh = useCallback(async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    try {
-      const response = await fetch(`/api/bots/${botId}/state`, { cache: "no-store" });
-      if (response.ok) setState((await response.json()) as BotState);
-    } catch {
-      // The next poll tries again.
-    } finally {
-      inFlight.current = false;
-    }
+  /**
+   * Reads the state again; true once fresh state arrived, false when the read failed (the next
+   * poll tries again). A call made while a read is in flight waits for one read made after it,
+   * because the read in flight may have left before what the caller wants to see.
+   */
+  const refresh = useCallback((): Promise<boolean> => {
+    const start = () => {
+      const read = (async () => {
+        try {
+          const response = await fetch(`/api/bots/${botId}/state`, { cache: "no-store" });
+          if (!response.ok) return false;
+          setState((await response.json()) as BotState);
+          return true;
+        } catch {
+          return false;
+        }
+      })().finally(() => {
+        if (running.current === read) running.current = null;
+      });
+      running.current = read;
+      return read;
+    };
+    if (!running.current) return start();
+    queued.current ??= running.current.then(() => {
+      queued.current = null;
+      return start();
+    });
+    return queued.current;
   }, [botId]);
 
   // The open bot's roster row is refreshed at once when what makes it wait changes.
@@ -131,7 +149,8 @@ export function useBotState(initial: BotState) {
 /** What every chat card needs: the live state, a refresh, and the page's automatic messages. */
 export type ChatCards = {
   readonly state: BotState;
-  readonly refresh: () => Promise<void>;
+  /** True once fresh state arrived; false when the read failed. */
+  readonly refresh: () => Promise<boolean>;
   /** Sends one automatic message (S16); false while an open request holds messages. */
   readonly say: (text: string) => Promise<boolean>;
   readonly held: boolean;

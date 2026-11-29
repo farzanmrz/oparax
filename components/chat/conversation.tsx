@@ -160,7 +160,7 @@ export function ChatConversation({
   readonly onAccepted?: () => void;
   readonly onToolDone?: (name: string) => void;
   /** Once per newly opened request, so its popup reads the state it names (a sign-in's login). */
-  readonly onRequest?: () => Promise<void>;
+  readonly onRequest?: () => Promise<boolean>;
 }) {
   const [failure, setFailure] = useState<"cap" | "failed" | null>(null);
   const [stopFailed, setStopFailed] = useState(false);

@@ -33,10 +33,15 @@ let container: HTMLDivElement;
 let posted: { path: string; body: Record<string, unknown> }[];
 let answers: unknown[];
 let afterRefresh: Email;
+let readWorks: boolean;
 
 function Harness({ initial }: { readonly initial: Email }) {
   const [email, setEmail] = useState(initial);
-  const refresh = async () => setEmail(afterRefresh);
+  const refresh = async () => {
+    if (!readWorks) return false;
+    setEmail(afterRefresh);
+    return true;
+  };
   return (
     <ChatCardsContext.Provider
       value={{ state: state(email), refresh, say: async () => true, held: false }}
@@ -55,6 +60,7 @@ beforeEach(() => {
   document.body.append(container);
   posted = [];
   answers = [];
+  readWorks = true;
   vi.stubGlobal("fetch", async (path: string, init: { body: string }) => {
     posted.push({ path, body: JSON.parse(init.body) });
     return Response.json(answers.shift() ?? { ok: true });
@@ -93,6 +99,23 @@ describe("saving an email edited in another tab meanwhile", () => {
     answers.push({ ok: false, error: "stale" });
     await click(chat.saveChanges);
     expect(container.querySelector("textarea")).toBeNull();
+    root.unmount();
+  });
+
+  test("when the newer version cannot be read, the editor keeps its version and says so", async () => {
+    afterRefresh = draft({ body: "Newer body", version: 3 });
+    const root = createRoot(container);
+    await act(async () => root.render(<Harness initial={draft()} />));
+    await click(chat.edit);
+    readWorks = false;
+    answers.push({ ok: false, error: "stale" });
+    await click(chat.saveChanges);
+    expect(container.textContent).toContain(chat.readFailed);
+    expect(container.textContent).not.toContain("Newer body");
+    // The next Save still sends the version it had, so it is refused rather than overwriting.
+    answers.push({ ok: false, error: "stale" });
+    await click(chat.saveChanges);
+    expect(posted[1].body.version).toBe(2);
     root.unmount();
   });
 });
