@@ -65,7 +65,7 @@ export async function submitLookup(
   key: string,
   by: { linkedinUrl: string } | { name: string; employer: string },
 ): Promise<Lookup> {
-  const who =
+  const who: Record<string, string> =
     "linkedinUrl" in by
       ? { linkedin_url: by.linkedinUrl }
       : { name: by.name, current_employer: by.employer };
