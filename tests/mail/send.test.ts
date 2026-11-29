@@ -116,6 +116,7 @@ function setup(rows: { email?: Row; bot?: Row; person?: Row; extra?: Record<stri
         status: "sent",
         provider_message_id: args.p_message_id,
         thread_id: args.p_thread_id,
+        sent_at: args.p_sent_at,
       });
     }
     return null;
@@ -242,6 +243,36 @@ describe("checks after the claim", () => {
   });
 });
 
+describe("a reply while the first email was unconfirmed", () => {
+  test("no follow-up is sent when the reply came before the send was confirmed", async () => {
+    setup({
+      email: email({ kind: "follow_up", origin: "timer", in_reply_to: "first-msg" }),
+      extra: {
+        follow_ups: [{ id: "fu", email_id: FIRST, follow_up_email_id: EMAIL, status: "drafted" }],
+        inbound_messages: [
+          {
+            id: "in-1",
+            bot_id: BOT,
+            person_id: PERSON,
+            kind: "reply",
+            received_at: "2026-11-26T12:00:00Z",
+          },
+        ],
+      },
+    });
+    db.rows("emails").push(
+      email({
+        id: FIRST,
+        status: "sent",
+        claimed_at: "2026-11-26T10:00:00Z",
+        sent_at: "2026-11-26T14:00:00Z",
+      }),
+    );
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "stale" });
+    expect(replyToMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe("a claimed email", () => {
   test("goes out with the stored subject and body exactly, and only the attempt header added", async () => {
     setup();
@@ -353,6 +384,28 @@ describe("settling an unconfirmed email", () => {
     await settleUnconfirmed(bot() as never, row as never);
     expect(sendMessage).not.toHaveBeenCalled();
     expect(stored()).toMatchObject({ status: "sent", provider_message_id: "m-b" });
+  });
+
+  test("a send confirmed hours later keeps the time it was listed as sent", async () => {
+    const row = unconfirmed("2026-11-27T11:00:00Z");
+    setup({ email: row });
+    listMessages.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        messages: [{ ...sentItem(ATTEMPT, "m-b"), timestamp: "2026-11-27T11:00:04Z" }],
+        next_page_token: null,
+      },
+    });
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(stored()).toMatchObject({ status: "sent", sent_at: "2026-11-27T11:00:04Z" });
+  });
+
+  test("a repeat answered from the original send keeps the claim's time", async () => {
+    const row = unconfirmed("2026-11-29T11:00:00Z");
+    setup({ email: row });
+    sendMessage.mockResolvedValue(sent("msg-9"));
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(stored()).toMatchObject({ status: "sent", sent_at: "2026-11-29T11:00:00Z" });
   });
 
   test("an incomplete listing changes nothing", async () => {

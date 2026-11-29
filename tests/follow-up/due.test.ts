@@ -23,6 +23,9 @@ let row: Row;
 let bot: { id: string; user_id: string; deleting_at: string | null };
 let person: { email: string | null; email_state: string };
 let suppressed: boolean;
+// The first email's claim and the times of the person's stored replies.
+let firstClaimedAt: string | null;
+let replyTimes: string[];
 const filtersSeen: unknown[][] = [];
 
 const syncBotInbox = vi.fn();
@@ -42,6 +45,7 @@ function query(table: string) {
   const eqs: Record<string, unknown> = {};
   let orText: string | null = null;
   let lte: string | null = null;
+  let gte = "";
   let values: Partial<Row> | null = null;
 
   const matches = () =>
@@ -52,6 +56,10 @@ function query(table: string) {
   const run = (single: boolean) => {
     if (table === "bots") return { data: bot, error: null };
     if (table === "people") return { data: person, error: null };
+    if (table === "emails") return { data: { claimed_at: firstClaimedAt }, error: null };
+    if (table === "inbound_messages") {
+      return { data: null, count: replyTimes.filter((at) => at >= gte).length, error: null };
+    }
     if (table === "suppressed_addresses") {
       return { data: suppressed ? { address: person.email } : null, error: null };
     }
@@ -81,6 +89,10 @@ function query(table: string) {
     },
     lte: (_key: string, value: string) => {
       lte = value;
+      return chain;
+    },
+    gte: (_key: string, value: string) => {
+      gte = value;
       return chain;
     },
     order: () => chain,
@@ -132,6 +144,8 @@ beforeEach(() => {
   bot = { id: BOT, user_id: USER, deleting_at: null };
   person = { email: "Ana@Example.com", email_state: "found" };
   suppressed = false;
+  firstClaimedAt = new Date(Date.now() - 4 * 24 * HOUR).toISOString();
+  replyTimes = [];
   filtersSeen.length = 0;
   syncBotInbox.mockReset().mockResolvedValue(true);
   startTimerSession.mockReset().mockResolvedValue(undefined);
@@ -187,6 +201,19 @@ describe("a due follow-up that must not be written", () => {
     expect(startTimerSession).not.toHaveBeenCalled();
     expect(row.cancel_reason).toBe("reply");
     expect(row.attempts).toBe(0);
+  });
+
+  test("a reply stored while the first email was unconfirmed cancels it, untried", async () => {
+    replyTimes = [new Date(Date.parse(firstClaimedAt ?? "") + HOUR).toISOString()];
+    await processDue({});
+    expect(startTimerSession).not.toHaveBeenCalled();
+    expect(row).toMatchObject({ status: "cancelled", cancel_reason: "reply", attempts: 0 });
+  });
+
+  test("a reply from before the first email does not cancel it", async () => {
+    replyTimes = [new Date(Date.parse(firstClaimedAt ?? "") - HOUR).toISOString()];
+    await processDue({});
+    expect(startTimerSession).toHaveBeenCalledTimes(1);
   });
 
   test("an inbox sync that could not finish releases the claim for the next run", async () => {

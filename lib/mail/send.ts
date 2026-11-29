@@ -92,13 +92,14 @@ async function settle(email: Email, patch: Partial<Email>, from: string[]): Prom
   if (error) fail("settle", error);
 }
 
-async function finish(email: Email, sent: Sent): Promise<void> {
+/** `sentAt` is when the email left: now for a direct answer, earlier when settled later. */
+async function finish(email: Email, sent: Sent, sentAt = new Date().toISOString()): Promise<void> {
   const { error } = await createAdminClient().rpc("sb_finish_send", {
     p_email: email.id,
     p_attempt: email.attempt ?? "",
     p_message_id: sent.message_id,
     p_thread_id: sent.thread_id,
-    p_sent_at: new Date().toISOString(),
+    p_sent_at: sentAt,
     p_follow_up_days: FOLLOW_UP_DAYS,
   });
   if (error) fail("finish", error);
@@ -143,17 +144,18 @@ async function followUpStillDue(email: Email): Promise<boolean> {
   if (!row || row.status === "cancelled") return false;
   const { data: first, error: firstError } = await admin
     .from("emails")
-    .select("sent_at")
+    .select("claimed_at, sent_at")
     .eq("id", row.email_id)
     .single();
   if (firstError) fail("first email read", firstError);
+  // From the claim: a reply can arrive while the first email is still unconfirmed.
   const { count, error: replyError } = await admin
     .from("inbound_messages")
     .select("id", { count: "exact", head: true })
     .eq("person_id", email.person_id)
     .eq("bot_id", email.bot_id)
     .eq("kind", "reply")
-    .gt("received_at", first.sent_at ?? email.created_at);
+    .gt("received_at", first.claimed_at ?? first.sent_at ?? email.created_at);
   if (replyError) fail("reply read", replyError);
   return (count ?? 0) === 0;
 }
@@ -206,10 +208,15 @@ export function sendOutcome(answer: Mail<Sent>): SendOutcome {
 }
 
 /** Stores AgentMail's answer to a send of `email` (status `sending` or `unconfirmed`). */
-async function record(email: Email, answer: Mail<Sent>, by: "owner" | "bot"): Promise<SendResult> {
+async function record(
+  email: Email,
+  answer: Mail<Sent>,
+  by: "owner" | "bot",
+  sentAt?: string,
+): Promise<SendResult> {
   const outcome = sendOutcome(answer);
   if (outcome.next === "sent") {
-    await finish(email, outcome.sent);
+    await finish(email, outcome.sent, sentAt);
     track("email_sent", { kind: kindOf(email), by }, email.user_id);
     return { ok: true };
   }
@@ -301,7 +308,10 @@ async function expireSending(botId: string): Promise<void> {
 }
 
 /** Lists the inbox's sent mail back to the claim and looks for this attempt's header. */
-async function findInSentMail(bot: Bot, email: Email): Promise<Sent | "absent" | "unknown"> {
+async function findInSentMail(
+  bot: Bot,
+  email: Email,
+): Promise<{ sent: Sent; sentAt: string } | "absent" | "unknown"> {
   let pageToken: string | undefined;
   do {
     const page = await listMessages(bot.inbox_id ?? "", {
@@ -316,7 +326,12 @@ async function findInSentMail(bot: Bot, email: Email): Promise<Sent | "absent" |
         ([name, value]) =>
           name.toLowerCase() === ATTEMPT_HEADER.toLowerCase() && value === email.attempt,
       );
-      if (found) return { message_id: message.message_id, thread_id: message.thread_id };
+      if (found) {
+        return {
+          sent: { message_id: message.message_id, thread_id: message.thread_id },
+          sentAt: message.timestamp,
+        };
+      }
     }
     pageToken = page.value.next_page_token ?? undefined;
   } while (pageToken);
@@ -336,8 +351,11 @@ export async function settleUnconfirmed(bot: Bot, email: Email, canDeliver = tru
   // the email is still wanted: the address not suppressed since, no reply to a follow-up since.
   if (canDeliver && inWindow && (await stillWanted(email))) {
     const answer = await deliver(bot, email);
-    // 409 is a request still in flight or a changed payload; both stay unconfirmed.
-    if (answer.ok || answer.kind === "definite") await record(email, answer, "bot");
+    // 409 is a request still in flight or a changed payload; both stay unconfirmed. A repeat
+    // answered from the original send left at the claim, not now.
+    if (answer.ok || answer.kind === "definite") {
+      await record(email, answer, "bot", email.claimed_at ?? undefined);
+    }
     return;
   }
   const found = await findInSentMail(bot, email);
@@ -349,7 +367,7 @@ export async function settleUnconfirmed(bot: Bot, email: Email, canDeliver = tru
     track("email_failed", {}, email.user_id);
     return;
   }
-  await finish(email, found);
+  await finish(email, found.sent, found.sentAt);
 }
 
 function startOfUtcDay(): string {

@@ -46,7 +46,7 @@ async function release(id: string, until: string): Promise<void> {
   if (error) fail("release", error);
 }
 
-async function cancel(row: Due, reason: "bounce" | "failed"): Promise<void> {
+async function cancel(row: Due, reason: "reply" | "bounce" | "failed"): Promise<void> {
   const { error } = await createAdminClient().rpc("sb_cancel_follow_up", {
     p_user: row.user_id,
     p_person: row.person_id,
@@ -76,6 +76,30 @@ async function unreachable(row: Due): Promise<boolean> {
     .maybeSingle();
   if (suppressedError) fail("suppression read", suppressedError);
   return suppressed !== null;
+}
+
+/**
+ * Whether the person replied since the first email was claimed. A reply stored while that email
+ * was still unconfirmed found no follow-up to cancel, because the follow-up starts at its finish.
+ */
+async function repliedSinceFirst(row: Due): Promise<boolean> {
+  const admin = createAdminClient();
+  const { data: first, error } = await admin
+    .from("emails")
+    .select("claimed_at")
+    .eq("id", row.email_id)
+    .maybeSingle();
+  if (error) fail("first email read", error);
+  if (!first?.claimed_at) return false;
+  const { count, error: replyError } = await admin
+    .from("inbound_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("person_id", row.person_id)
+    .eq("bot_id", row.bot_id)
+    .eq("kind", "reply")
+    .gte("received_at", first.claimed_at);
+  if (replyError) fail("reply read", replyError);
+  return (count ?? 0) > 0;
 }
 
 async function processOne(row: Due, now: number): Promise<void> {
@@ -108,6 +132,10 @@ async function processOne(row: Due, now: number): Promise<void> {
   if (fresh?.status !== "scheduled") return;
   if (await unreachable(row)) {
     await cancel(row, "bounce");
+    return;
+  }
+  if (await repliedSinceFirst(row)) {
+    await cancel(row, "reply");
     return;
   }
   if (await overCap(row.user_id)) {
