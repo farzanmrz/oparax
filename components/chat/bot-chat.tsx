@@ -30,7 +30,7 @@ export function BotChat({ initial }: { readonly initial: BotState }) {
   );
   // The state is read again when a turn ends, when a message is accepted and after each tool call,
   // so new cards and the computer panel appear as the bot works rather than at the next poll.
-  const reread = useCallback(() => void refresh(), [refresh]);
+  const reread = useCallback(() => refresh(), [refresh]);
 
   const step = setupSteps.findIndex((item) => item.id === state.bot.setupState);
   const intro =
@@ -63,6 +63,7 @@ export function BotChat({ initial }: { readonly initial: BotState }) {
                 onTurnEnd={reread}
                 onAccepted={reread}
                 onToolDone={reread}
+                onRequest={reread}
               />
             )}
           </ChatSession>

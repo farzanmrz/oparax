@@ -141,6 +141,7 @@ export function ChatConversation({
   onTurnEnd,
   onAccepted,
   onToolDone,
+  onRequest,
 }: {
   readonly sessionId: string;
   readonly bearer: () => Promise<string>;
@@ -158,6 +159,8 @@ export function ChatConversation({
   /** Once Eve accepted a sent message, so the page can show the bot working. */
   readonly onAccepted?: () => void;
   readonly onToolDone?: (name: string) => void;
+  /** Once per newly opened request, so its popup reads the state it names (a sign-in's login). */
+  readonly onRequest?: () => Promise<void>;
 }) {
   const [failure, setFailure] = useState<"cap" | "failed" | null>(null);
   const [stopFailed, setStopFailed] = useState(false);
@@ -321,7 +324,7 @@ export function ChatConversation({
           </p>
         ) : null}
       </div>
-      {cards ? <ApprovalDialog interactions={open} decide={decide} /> : null}
+      {cards ? <ApprovalDialog interactions={open} decide={decide} reread={onRequest} /> : null}
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import type { Interaction } from "eve/events";
 import { KeyRound, Search } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { chat, codes, codeText } from "@/components/chat/copy";
 import { postJson, ROUTES_READY, useChatCards } from "@/components/chat/hooks";
 import { Button } from "@/components/ui/button";
@@ -46,19 +46,43 @@ function isLinkedIn(site: string): boolean {
 export function ApprovalDialog({
   interactions,
   decide,
+  reread,
 }: {
   readonly interactions: readonly Interaction[];
   readonly decide: Decide;
+  /** Reads the state again; run once for each request as it opens. */
+  readonly reread?: () => Promise<void>;
 }) {
   const { state, refresh } = useChatCards();
   const [pending, setPending] = useState<"once" | "always" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The request whose state has been read again since it opened.
+  const [checked, setChecked] = useState<string | null>(null);
   const current = interactions.find((item) => item.request.kind === "approval" && !item.answer);
+  const currentId = current?.interactionId ?? null;
+
+  useEffect(() => {
+    if (!currentId) return;
+    let live = true;
+    const done = () => {
+      if (live) setChecked(currentId);
+    };
+    if (reread) reread().then(done, done);
+    else done();
+    return () => {
+      live = false;
+    };
+  }, [currentId, reread]);
+
   if (!current) return null;
 
   const tool = current.call?.name;
   const login =
     tool === "sign_in" ? state.logins.find((row) => row.id === loginIdOf(current)) : undefined;
+  // A sign-in is answered only once its login is known: its name, its LinkedIn warning and the
+  // grant behind Always allow all come from it.
+  const waitingForLogin = tool === "sign_in" && !login;
+  const loginGone = waitingForLogin && checked === current.interactionId;
 
   async function answer(choice: "once" | "always" | "deny") {
     if (!current) return;
@@ -66,6 +90,12 @@ export function ApprovalDialog({
     setError(null);
     const path = `/api/bots/${state.bot.id}/vault/grants`;
     let granted = false;
+    // Always allow is never approved without its grant.
+    if (choice === "always" && !login) {
+      setError(chat.loginGone);
+      setPending(null);
+      return;
+    }
     try {
       // Always allow remembers the login for this bot before approving this call, so the approval
       // is counted as always rather than once (agent/channels/eve.ts). The version is the one
@@ -128,9 +158,9 @@ export function ApprovalDialog({
         {linkedin ? (
           <p className="text-[13px] text-[var(--caution)]">{codes.linkedinWarning}</p>
         ) : null}
-        {error ? (
+        {error || loginGone ? (
           <p role="alert" className="text-[13px] text-[var(--error)]">
-            {error}
+            {error ?? chat.loginGone}
           </p>
         ) : null}
         <DialogFooter className="gap-2">
@@ -142,14 +172,18 @@ export function ApprovalDialog({
             <Button
               variant="outline"
               onClick={() => answer("always")}
-              disabled={pending !== null || !ROUTES_READY.vault}
+              disabled={pending !== null || !ROUTES_READY.vault || waitingForLogin}
               title={ROUTES_READY.vault ? undefined : chat.notReady}
             >
               {pending === "always" ? <Spinner data-icon="inline-start" /> : null}
               {chat.alwaysAllow}
             </Button>
           ) : null}
-          <Button onClick={() => answer("once")} disabled={pending !== null} autoFocus>
+          <Button
+            onClick={() => answer("once")}
+            disabled={pending !== null || waitingForLogin}
+            autoFocus
+          >
             {pending === "once" ? <Spinner data-icon="inline-start" /> : null}
             {tool === "sign_in" ? chat.allowOnce : chat.allow}
           </Button>
