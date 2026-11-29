@@ -226,3 +226,43 @@ describe("reading people by id", () => {
     expect(read).not.toHaveBeenCalled();
   });
 });
+
+describe("a person emailed long ago", () => {
+  test("keeps their sent first email when newer emails pass the limit", async () => {
+    for (const table of ["people", "emails", "follow_ups", "inbound_messages"]) {
+      db.rows(table).length = 0;
+    }
+    for (const id of ["p-1", "p-2"]) {
+      db.rows("people").push({
+        id,
+        bot_id: BOT,
+        user_id: USER,
+        name: id,
+        role: "CEO",
+        company: "Acme",
+        evidence: [],
+        status: "saved",
+        email_state: "found",
+        lookup_state: "none",
+        created_at: at(0),
+      });
+    }
+    // p-1's first email, then more of p-2's emails than one read loads.
+    db.rows("emails").push(email(1, { id: "first-1", person_id: "p-1" }));
+    for (let minute = 2; minute <= STATE_ROWS + 50; minute++) {
+      db.rows("emails").push(email(minute, { person_id: "p-2", kind: "reply" }));
+    }
+    db.rows("emails").push(
+      email(STATE_ROWS + 60, { id: "old-discarded", person_id: "p-2", status: "discarded" }),
+    );
+    const state = await readBotState({
+      user: { id: USER },
+      supabase: db.client,
+      bot: { id: BOT, user_id: USER, open_interactions: [] },
+    } as never);
+    const ids = state.emails.map((row) => row.id);
+    expect(ids[0]).toBe("first-1");
+    expect(ids).toHaveLength(STATE_ROWS + 1);
+    expect(ids).not.toContain("old-discarded");
+  });
+});

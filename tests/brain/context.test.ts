@@ -351,4 +351,31 @@ describe("what a long-used bot knows of its records", () => {
     expect(text).toContain('ref="r-late"');
     expect(text).toContain("talk next week.");
   });
+
+  test("a person emailed long ago keeps their sent first email when newer emails pass the limit", async () => {
+    const { STATE_ROWS } = await import("@/lib/limits");
+    const at = (minute: number) => new Date(Date.UTC(2026, 9, 1) + minute * 60_000).toISOString();
+    const sentEmail = (id: string, person: string, minute: number, kind = "first") => ({
+      id,
+      bot_id: BOT,
+      user_id: USER,
+      person_id: person,
+      kind,
+      status: "sent",
+      held: null,
+      to_address: "x@acme.com",
+      subject: `Hi ${id}`,
+      sent_at: at(minute),
+      created_at: at(minute),
+      in_reply_to: null,
+    });
+    db.rows("people").push({ ...db.rows("people")[0], id: "p-old", created_at: at(0) });
+    db.rows("emails").push(sentEmail("first-old", "p-old", 1));
+    for (let minute = 2; minute <= STATE_ROWS + 50; minute++) {
+      db.rows("emails").push(sentEmail(`e-${minute}`, PERSON, minute, "reply"));
+    }
+    const text = await recordsContext(USER, BOT);
+    expect(text).toContain('<person id="p-old"');
+    expect(text).toContain('id="first-old"');
+  });
 });

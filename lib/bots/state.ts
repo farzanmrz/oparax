@@ -268,6 +268,30 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
     supabase.from("people").select(PERSON_COLUMNS).eq("bot_id", bot.id).in("id", batch),
   );
   if (namedError) fail("named people", namedError);
+  const allPeople = newestAndWaiting(
+    [people.data, waitingPeople.data, namedPeople],
+    (person) => person.id,
+    (person) => person.created_at,
+  );
+  // A loaded person whose first email is older than the newest emails gets it too, so a person
+  // already emailed never shows "Write the first email" again.
+  const covered = new Set(
+    [...(emails.data ?? []), ...(openEmails.data ?? [])]
+      .filter((email) => email.kind === "first")
+      .map((email) => email.person_id),
+  );
+  const { data: firstEmails, error: firstError } = await readByIds(
+    allPeople.map((person) => person.id).filter((id) => !covered.has(id)),
+    (batch) =>
+      supabase
+        .from("emails")
+        .select(EMAIL_COLUMNS)
+        .eq("bot_id", bot.id)
+        .eq("kind", "first")
+        .neq("status", "discarded")
+        .in("person_id", batch),
+  );
+  if (firstError) fail("first emails", firstError);
 
   // The earlier conversation shows from the database only until this runtime's session has taken
   // its first message; after that Eve's own stream carries it as imported history.
@@ -318,11 +342,7 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
           epoch: computer.data.epoch,
         }
       : null,
-    people: newestAndWaiting(
-      [people.data, waitingPeople.data, namedPeople],
-      (person) => person.id,
-      (person) => person.created_at,
-    ).map((person) => ({
+    people: allPeople.map((person) => ({
       id: person.id,
       name: person.name,
       role: person.role,
@@ -333,7 +353,7 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
       lookupState: person.lookup_state,
     })),
     emails: newestAndWaiting(
-      [emails.data, openEmails.data],
+      [emails.data, openEmails.data, firstEmails],
       (email) => email.id,
       (email) => email.created_at,
     ).map((email) => ({

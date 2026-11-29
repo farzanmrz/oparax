@@ -312,8 +312,28 @@ export async function recordsContext(userId: string, botId: string): Promise<str
     (person) => person.id,
     (person) => person.created_at,
   );
+  // A loaded person whose first email is older than the newest emails gets it too, so a person
+  // already emailed never looks never contacted.
+  const covered = new Set(
+    [...emails.data, ...waitingEmails.data]
+      .filter((email) => email.kind === "first")
+      .map((email) => email.person_id),
+  );
+  const { data: firstEmails, error: firstError } = await readByIds(
+    allPeople.map((person) => person.id).filter((id) => !covered.has(id)),
+    (batch) =>
+      admin
+        .from("emails")
+        .select(EMAIL_COLUMNS)
+        .eq("bot_id", botId)
+        .eq("user_id", userId)
+        .eq("kind", "first")
+        .neq("status", "discarded")
+        .in("person_id", batch),
+  );
+  if (firstError) fail("first emails", firstError);
   const allEmails = newestAndWaiting(
-    [emails.data, waitingEmails.data],
+    [emails.data, waitingEmails.data, firstEmails],
     (email) => email.id,
     (email) => email.created_at,
   );
