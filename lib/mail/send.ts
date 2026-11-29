@@ -29,7 +29,9 @@ export type SendError =
   | "notSent"
   | "emailsCapReached"
   | "mailCapReached"
-  | "unconfirmed";
+  | "unconfirmed"
+  // The bot tried to send on its own but its trust is ask now; the draft waits for the owner.
+  | "ownerSends";
 export type SendResult = { ok: true } | { ok: false; error: SendError };
 
 // Kept here, outside the routes' Next.js module, because write_email loads them inside the
@@ -243,6 +245,8 @@ export async function sendEmail(input: {
 }): Promise<SendResult> {
   const { email, bot } = await readEmail(input.emailId, input.botId, input.userId);
   if (!email || !bot) return { ok: false, error: "not_found" };
+  // The caller read the trust earlier; the owner may have switched it back to ask since.
+  if (input.by === "bot" && bot.trust !== "auto") return { ok: false, error: "ownerSends" };
   if (!bot.inbox_id || bot.inbox_state !== "ready") return { ok: false, error: "notSent" };
 
   // A changed sender name reaches AgentMail before the email that should carry it.

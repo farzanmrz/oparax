@@ -17,7 +17,7 @@ vi.mock("@/lib/mail/agentmail", () => ({
   updateDisplayName: (...a: unknown[]) => updateDisplayName(...a),
 }));
 
-const { sendEmail, settleUnconfirmed } = await import("@/lib/mail/send");
+const { sendEmail, settleBot, settleUnconfirmed } = await import("@/lib/mail/send");
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const BOT = "33333333-3333-4333-8333-333333333333";
@@ -458,5 +458,30 @@ describe("repeating an uncertain send", () => {
     await settleUnconfirmed(bot() as never, row as never);
     expect(replyToMessage).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("the bot sending on its own", () => {
+  test("trust switched to ask after the caller read it: nothing is claimed or sent", async () => {
+    setup({ bot: bot({ trust: "ask" }) });
+    expect(await sendEmail({ ...input, by: "bot" })).toEqual({ ok: false, error: "ownerSends" });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ status: "draft", attempt: null });
+  });
+
+  test("the held-mail job with a bot read as auto, now ask, leaves the held draft", async () => {
+    setup({
+      bot: bot({ trust: "ask" }),
+      email: email({ held: "mail_cap", updated_at: "2026-11-28T09:00:00Z" }),
+    });
+    await settleBot(bot({ trust: "auto" }) as Parameters<typeof settleBot>[0]);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ status: "draft", held: "mail_cap", attempt: null });
+  });
+
+  test("on auto the bot's own send goes out", async () => {
+    setup({ bot: bot({ trust: "auto" }) });
+    sendMessage.mockResolvedValue(sent());
+    expect(await sendEmail({ ...input, by: "bot" })).toEqual({ ok: true });
   });
 });

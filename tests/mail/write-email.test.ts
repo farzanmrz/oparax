@@ -222,6 +222,24 @@ describe("trust", () => {
     expect(newEmails()[0].status).toBe("sent");
   });
 
+  test("trust switched to ask after the tool read it: the draft waits for the owner", async () => {
+    setup("auto");
+    // The first email-table read comes after the tool has read the bot.
+    const from = db.client.from;
+    db.client.from = (table: string) => {
+      if (table === "emails") Object.assign(db.find("bots", BOT) ?? {}, { trust: "ask" });
+      return from(table);
+    };
+    expect(await write("bot", first)).toMatchObject({
+      card: "email",
+      text: "The draft is on its card, waiting for the owner to send it.",
+    });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(newEmails()).toEqual([
+      expect.objectContaining({ kind: "first", status: "draft", attempt: null }),
+    ]);
+  });
+
   test("a second first email to the same person writes nothing", async () => {
     setup("ask");
     await write("bot", first);

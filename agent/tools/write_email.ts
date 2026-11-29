@@ -282,13 +282,15 @@ const writeEmail = defineTool({
         version: 1,
         by: "bot",
       });
-      return {
-        card: "email",
-        emailId,
-        text: sent.ok
-          ? "Sent."
-          : `Not sent (${sent.error}). The card shows why; do not write it again.`,
-      };
+      if (sent.ok || sent.error !== "ownerSends") {
+        return {
+          card: "email",
+          emailId,
+          text: sent.ok
+            ? "Sent."
+            : `Not sent (${sent.error}). The card shows why; do not write it again.`,
+        };
+      }
     }
     return {
       card: "email",
