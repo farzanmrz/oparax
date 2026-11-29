@@ -161,10 +161,15 @@ const findEmail = defineTool({
       return NOT_CONFIRMED;
     }
 
-    // The claim makes the submission happen once, however many calls race for it.
+    // The claim makes the submission happen once, however many calls race for it. It clears the
+    // id of an earlier failed lookup in the same write, so the new one is never read as the old.
     const { data: claimed, error } = await createAdminClient()
       .from("people")
-      .update({ lookup_state: "pending", lookup_claimed_at: new Date().toISOString() })
+      .update({
+        lookup_state: "pending",
+        lookup_claimed_at: new Date().toISOString(),
+        lookup_ref: null,
+      })
       .eq("id", person.id)
       .in("lookup_state", ["none", "failed"])
       .is("email", null)

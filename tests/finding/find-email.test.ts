@@ -161,6 +161,23 @@ describe("the RocketReach lookup", () => {
     expect(db.find("people", PERSON)?.lookup_state).toBe("pending");
   });
 
+  test("retrying a failed lookup never reads the old one while the new one is out", async () => {
+    setup({ lookup_state: "failed", lookup_ref: "41" });
+    let during: unknown;
+    rocketreach.mockImplementation(async (url: URL) => {
+      if (url.pathname.endsWith("/lookup")) {
+        // A second call while the new submission is still out.
+        during = await (await tool()).execute({ personId: PERSON }, ctx);
+        return new Response(JSON.stringify(completeProfile));
+      }
+      return new Response(JSON.stringify([completeProfile]));
+    });
+    await (await tool()).execute({ personId: PERSON }, ctx);
+    expect(during).toMatch(/already running/);
+    expect(calls()).toEqual(["/api/v2/person/lookup"]);
+    expect(db.find("people", PERSON)).toMatchObject({ lookup_state: "done", lookup_ref: "42" });
+  });
+
   test("an unclear submission is left unknown and is not retried", async () => {
     setup();
     rocketreach.mockResolvedValueOnce(new Response("oops", { status: 500 }));
