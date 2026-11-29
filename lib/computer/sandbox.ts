@@ -1,0 +1,278 @@
+import "server-only";
+
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { type NetworkPolicy, Sandbox } from "@vercel/sandbox";
+import { appOrigin } from "@/lib/agent/ticket";
+import { track } from "@/lib/analytics/events";
+import { DRIVER_CJS } from "@/lib/computer/runtime/driver";
+import { JOB_SH } from "@/lib/computer/runtime/job";
+import { PROXY_CJS } from "@/lib/computer/runtime/proxy";
+import { START_SH } from "@/lib/computer/runtime/start";
+import {
+  COMPUTER_BOUND_USD_PER_HOUR,
+  COMPUTER_EXTEND_MINUTES,
+  COMPUTER_IDLE_MINUTES,
+} from "@/lib/limits";
+import { reportServerLog } from "@/lib/observability/posthog-server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import type { Tables } from "@/lib/supabase/database.types";
+import { overCap, recordUsage } from "@/lib/usage/ledger";
+
+/** Every bot computer's name starts here; main's desktops use other prefixes and are never touched. */
+export const COMPUTER_PREFIX = "oparax-bot-";
+const PROXY_PORT = 6080;
+const MINUTE = 60_000;
+/** A cold computer installs its packages and browser first; that has to fit inside one tool call. */
+const START_WAIT_MS = 240_000;
+const POLL_MS = 2_000;
+
+// The computer reaches the public web only: never this platform's private, loopback or link-local
+// ranges. The browser's own navigation policy (runtime/driver.ts) refuses the same hosts.
+const NETWORK_POLICY: NetworkPolicy = {
+  allow: ["*"],
+  subnets: {
+    deny: [
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "192.168.0.0/16",
+      "100.64.0.0/10",
+      "127.0.0.0/8",
+      "169.254.0.0/16",
+      "0.0.0.0/8",
+      "fc00::/7",
+      "fe80::/10",
+      "::1/128",
+    ],
+  },
+};
+
+type BotRef = Pick<Tables<"bots">, "id" | "user_id">;
+export type Computer = { vm: Sandbox; dir: string; endpoint: string; grantedUntil: number };
+export type Reached =
+  | { ok: true; computer: Computer }
+  | { ok: false; error: "capReached" | "computerFailed" };
+
+export function computerName(botId: string): string {
+  return `${COMPUTER_PREFIX}${botId}`;
+}
+
+/** Running only while ready and granted; anything else is asleep (no stored value says running). */
+export function isRunning(row: Pick<Tables<"computers">, "status" | "granted_until"> | null) {
+  return (
+    row?.status === "ready" &&
+    row.granted_until !== null &&
+    Date.parse(row.granted_until) > Date.now()
+  );
+}
+
+export function digest(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+/**
+ * The preview token of one grant period: it changes whenever the stop time does, so it stops
+ * working when the period ends. Only its digest enters the computer.
+ */
+export function previewToken(botId: string, grantedUntil: number): string {
+  const secret = process.env.BOT_SESSION_SECRET;
+  if (!secret || secret.length < 32) throw new Error("computer: BOT_SESSION_SECRET is not set");
+  return createHmac("sha256", secret).update(`shot:${botId}:${grantedUntil}`).digest("base64url");
+}
+
+function usd(ms: number): number {
+  return (Math.max(0, ms) / 3_600_000) * COMPUTER_BOUND_USD_PER_HOUR;
+}
+
+// One release directory per runtime content, so a changed script installs beside the old one and a
+// warm computer never runs a half-written copy.
+const RUNTIME = (() => {
+  const files = [
+    { name: "job.sh", content: JOB_SH },
+    { name: "start.sh", content: START_SH },
+    { name: "proxy.cjs", content: PROXY_CJS },
+    { name: "driver.cjs", content: DRIVER_CJS },
+  ];
+  const hash = createHash("sha256");
+  for (const file of files) hash.update(file.name).update(file.content);
+  return { files, dir: `.oparax-runtime-${hash.digest("hex").slice(0, 16)}` };
+})();
+
+async function installRuntime(vm: Sandbox): Promise<string> {
+  const { files, dir } = RUNTIME;
+  if ((await vm.runCommand("test", ["-s", `${dir}/driver.cjs`])).exitCode === 0) return dir;
+  const staging = `${dir}-${randomBytes(8).toString("hex")}`;
+  const created = await vm.runCommand("mkdir", ["-m", "700", staging]);
+  if (created.exitCode !== 0) throw new Error("computer: runtime staging failed");
+  await vm.writeFiles(
+    files.map((file) => ({ path: `${staging}/${file.name}`, content: Buffer.from(file.content) })),
+  );
+  // Publish atomically; a concurrent install that won the rename leaves its copy in place.
+  const installed = await vm.runCommand("bash", [
+    "-c",
+    'mv -T -- "$1" "$2" 2>/dev/null || { test -s "$2/driver.cjs" && rm -r -- "$1"; }',
+    "publish",
+    staging,
+    dir,
+  ]);
+  if (installed.exitCode !== 0) throw new Error("computer: runtime install failed");
+  return dir;
+}
+
+/** Starts the display, the browser and the proxy once per machine, shared by concurrent callers. */
+async function startRuntime(vm: Sandbox, dir: string): Promise<boolean> {
+  const deadline = Date.now() + START_WAIT_MS;
+  let mode = "fresh";
+  while (Date.now() < deadline) {
+    const check = await vm.runCommand("bash", [`${dir}/job.sh`, "inspect", mode]);
+    mode = "poll";
+    if (check.exitCode !== 0) return false;
+    const phase = (await check.stdout()).trim();
+    if (phase === "ready") return true;
+    if (phase === "failed") return false;
+    if (/^launch [12]$/.test(phase)) {
+      await vm.runCommand({
+        cmd: "bash",
+        args: [`${dir}/job.sh`, "boot", phase.slice(-1)],
+        detached: true,
+      });
+    } else if (phase !== "starting") {
+      return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+  return false;
+}
+
+/**
+ * Writes one small file under the computer's private state folder, atomically. Only digests,
+ * expiry times and the app's origin are ever written; never a secret of the app.
+ */
+export async function writeState(vm: Sandbox, file: string, content: string): Promise<void> {
+  const done = await vm.runCommand("bash", [
+    "-c",
+    'umask 077 && p="$HOME/.oparax/$1" && mkdir -p "$(dirname "$p")" && printf %s "$2" > "$p.tmp" && mv -f "$p.tmp" "$p"',
+    "state",
+    file,
+    content,
+  ]);
+  if (done.exitCode !== 0) throw new Error(`computer: writing ${file} failed`);
+}
+
+export async function removeState(vm: Sandbox, file: string): Promise<void> {
+  const done = await vm.runCommand("bash", ["-c", 'rm -f -- "$HOME/.oparax/$1"', "state", file]);
+  if (done.exitCode !== 0) throw new Error(`computer: removing ${file} failed`);
+}
+
+async function readRow(botId: string): Promise<Tables<"computers"> | null> {
+  const { data, error } = await createAdminClient()
+    .from("computers")
+    .select("*")
+    .eq("bot_id", botId)
+    .maybeSingle();
+  if (error) throw new Error(`computer: row read failed: ${error.message}`);
+  return data;
+}
+
+async function writeRow(bot: BotRef, patch: Partial<Tables<"computers">>): Promise<void> {
+  const { error } = await createAdminClient()
+    .from("computers")
+    .upsert(
+      { bot_id: bot.id, user_id: bot.user_id, ...patch, updated_at: new Date().toISOString() },
+      { onConflict: "bot_id" },
+    );
+  if (error) throw new Error(`computer: row write failed: ${error.message}`);
+}
+
+/**
+ * The only code that reaches a bot's sandbox by name (S14). It checks the daily cap, starts or
+ * resumes the computer, extends a running one that is close to stopping, records the granted
+ * minutes and stores the stop time the SDK reports.
+ */
+export async function reachComputer(bot: BotRef): Promise<Reached> {
+  if (await overCap(bot.user_id)) {
+    track("cap_reached", { limit: "spend" }, bot.user_id);
+    return { ok: false, error: "capReached" };
+  }
+  const row = await readRow(bot.id);
+  const wasRunning = isRunning(row);
+  if (!wasRunning) await writeRow(bot, { status: "starting" });
+  try {
+    const vm = await Sandbox.getOrCreate({
+      name: computerName(bot.id),
+      resume: true,
+      persistent: true,
+      ports: [PROXY_PORT],
+      resources: { vcpus: 2 },
+      timeout: COMPUTER_IDLE_MINUTES * MINUTE,
+      keepLastSnapshots: { count: 1 },
+      networkPolicy: NETWORK_POLICY,
+    });
+    const endpoint = new URL(vm.domain(PROXY_PORT));
+    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) {
+      throw new Error("computer: the computer's address is not plain https");
+    }
+    const dir = await installRuntime(vm);
+    if (!(await startRuntime(vm, dir))) throw new Error("computer: the runtime did not start");
+
+    const session = vm.currentSession().sessionId;
+    let until = vm.expiresAt?.getTime();
+    if (!until) throw new Error("computer: the SDK reported no stop time");
+    // A session's first minutes are recorded once, however many callers reach it.
+    await recordUsage({
+      userId: bot.user_id,
+      botId: bot.id,
+      kind: "computer",
+      usd: usd(until - Date.now()),
+      basis: "bound",
+      externalId: `computer:${session}`,
+    });
+    const left = until - Date.now();
+    if (left < COMPUTER_EXTEND_MINUTES * MINUTE) {
+      const added = COMPUTER_IDLE_MINUTES * MINUTE - left;
+      await vm.extendTimeout(added);
+      // The stored stop time is the one the SDK reports after the extension, never our sum.
+      until = (
+        await Sandbox.get({ name: computerName(bot.id), resume: false })
+      ).expiresAt?.getTime();
+      if (!until) throw new Error("computer: the SDK reported no stop time after extending");
+      await recordUsage({
+        userId: bot.user_id,
+        botId: bot.id,
+        kind: "computer",
+        usd: usd(added),
+        basis: "bound",
+      });
+    }
+    await writeState(
+      vm,
+      "config.json",
+      JSON.stringify({ origin: appOrigin(), shot: digest(previewToken(bot.id, until)), until }),
+    );
+    await writeRow(bot, {
+      status: "ready",
+      granted_until: new Date(until).toISOString(),
+      endpoint: endpoint.origin,
+      last_active_at: new Date().toISOString(),
+    });
+    if (!wasRunning) track("computer_started", {}, bot.user_id);
+    return { ok: true, computer: { vm, dir, endpoint: endpoint.origin, grantedUntil: until } };
+  } catch (error) {
+    reportServerLog(
+      "computer: start failed",
+      { error, scope: "computer" },
+      {
+        distinctId: bot.user_id,
+      },
+    );
+    await writeRow(bot, { status: "failed" });
+    return { ok: false, error: "computerFailed" };
+  }
+}
+
+/** S14: makes sure the bot's computer runs, within the daily cap. */
+export async function ensureComputer(
+  bot: BotRef,
+): Promise<{ ok: true } | { ok: false; error: "capReached" | "computerFailed" }> {
+  const reached = await reachComputer(bot);
+  return reached.ok ? { ok: true } : reached;
+}
