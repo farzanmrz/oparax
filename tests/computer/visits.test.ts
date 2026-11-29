@@ -56,6 +56,40 @@ describe("the LinkedIn daily count", () => {
     });
   });
 
+  test.each([
+    [
+      "a login under a subdomain is found",
+      [{ site: "uk.linkedin.com", username: "Uk@Example.com" }],
+      "uk@example.com",
+    ],
+    [
+      "the exact site wins over a subdomain",
+      [
+        { site: "uk.linkedin.com", username: "uk@example.com" },
+        { site: "linkedin.com", username: "main@example.com" },
+      ],
+      "main@example.com",
+    ],
+    [
+      "among subdomains the order is fixed",
+      [
+        { site: "www2.linkedin.com", username: "b@example.com" },
+        { site: "de.linkedin.com", username: "a@example.com" },
+      ],
+      "a@example.com",
+    ],
+    ["a look-alike site is no login", [{ site: "notlinkedin.com", username: "x@example.com" }], ""],
+  ])("%s", async (_name, logins, identity) => {
+    db.rows("vault_logins").length = 0;
+    for (const login of logins) db.rows("vault_logins").push({ user_id: USER, ...login });
+    drive.mockResolvedValueOnce(needed).mockResolvedValueOnce({ ok: true });
+    await driveCounted(bot, command);
+    expect(db.rpc).toHaveBeenCalledWith(
+      "sb_bump_site_visit",
+      expect.objectContaining({ p_identity: identity }),
+    );
+  });
+
   test("a refused count answers the LinkedIn limit and never opens the profile", async () => {
     counted = false;
     drive.mockResolvedValue(needed);

@@ -8,16 +8,27 @@ import type { Tables } from "@/lib/supabase/database.types";
 
 const LINKEDIN = "linkedin.com";
 
-/** The LinkedIn count is kept per saved login: its username, or empty when there is none. */
+/**
+ * The LinkedIn count is kept per saved login: its username, or empty when there is none. A login
+ * saved under a subdomain (uk.linkedin.com) counts; the exact site wins, then the first by site
+ * and username, so the same logins always give the same identity.
+ */
 async function linkedinIdentity(userId: string): Promise<string> {
   const { data, error } = await createAdminClient()
     .from("vault_logins")
-    .select("username")
+    .select("site, username")
     .eq("user_id", userId)
-    .eq("site", LINKEDIN)
-    .maybeSingle();
+    .like("site", `%${LINKEDIN}`);
   if (error) throw new Error(`visits: login read failed: ${error.message}`);
-  return data?.username.toLowerCase() ?? "";
+  const [login] = data
+    .filter((row) => row.site === LINKEDIN || row.site.endsWith(`.${LINKEDIN}`))
+    .sort(
+      (a, b) =>
+        Number(b.site === LINKEDIN) - Number(a.site === LINKEDIN) ||
+        a.site.localeCompare(b.site) ||
+        a.username.localeCompare(b.username),
+    );
+  return login?.username.toLowerCase() ?? "";
 }
 
 /**
