@@ -146,7 +146,8 @@ export function ChatConversation({
   readonly placeholder: string;
   readonly history?: readonly { role: "owner" | "bot"; text: string }[];
   readonly intro?: ReactNode;
-  readonly tray?: ReactNode;
+  /** Given the ids of the emails this conversation shows a card for. */
+  readonly tray?: (inChat: ReadonlySet<string>) => ReactNode;
   readonly cards?: boolean;
   readonly capReached?: boolean;
   readonly holdMessages?: boolean;
@@ -172,6 +173,14 @@ export function ChatConversation({
   });
 
   const open = openInteractions(agent.view);
+  const inChat = new Set<string>();
+  for (const message of agent.messages) {
+    for (const item of message.parts) {
+      if (item.type !== "tool" || item.state !== "completed" || item.hidden) continue;
+      const card = cardSchema.safeParse(item.output);
+      if (card.success && card.data.card === "email") inChat.add(card.data.emailId);
+    }
+  }
   const held = holdMessages || open.length > 0;
   const resuming = agent.status === "resuming";
 
@@ -289,7 +298,7 @@ export function ChatConversation({
         <ConversationScrollButton />
       </Conversation>
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-3 px-4 pb-4 desk:px-6">
-        {tray}
+        {tray?.(inChat)}
         <Composer
           ref={composerRef}
           placeholder={placeholder}

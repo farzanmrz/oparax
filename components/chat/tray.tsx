@@ -5,15 +5,27 @@ import { chat } from "@/components/chat/copy";
 import { EmailCard } from "@/components/chat/email-card";
 import { useChatCards } from "@/components/chat/hooks";
 import { ReplyCard } from "@/components/chat/small-cards";
+import type { BotState } from "@/lib/bots/state";
 
-/**
- * What happened outside a turn, above the composer: timed follow-ups that wait for the owner,
- * a follow-up that could not be written, and replies not yet seen.
- */
 /** Spam, unverified and stranger mail is stored as `other` and is never shown as a reply. */
 const SHOWN_KINDS = new Set(["reply", "bounce"]);
+const WAITING = new Set(["draft", "failed", "unconfirmed"]);
 
-export function Tray() {
+/** The waiting emails the tray shows: those the conversation on screen has no card for. */
+export function trayEmails(
+  emails: BotState["emails"],
+  inChat: ReadonlySet<string>,
+): BotState["emails"] {
+  return emails.filter((email) => WAITING.has(email.status) && !inChat.has(email.id));
+}
+
+/**
+ * What waits for the owner above the composer: timed follow-ups, a follow-up that could not be
+ * written, replies not yet seen, and any waiting email whose card is not in the conversation on
+ * screen (a replaced chat session brings back only the text). `inChat` holds the email ids the
+ * conversation shows a card for, so no card appears twice.
+ */
+export function Tray({ inChat }: { readonly inChat: ReadonlySet<string> }) {
   const { state } = useChatCards();
   const real = state.replies.filter((reply) => SHOWN_KINDS.has(reply.kind));
   // A reply stays in the tray for this visit after it is marked seen, so it does not vanish.
@@ -21,10 +33,7 @@ export function Tray() {
   const fresh = real.filter((reply) => reply.seenAt === null && !shown.has(reply.ref));
   if (fresh.length > 0) setShown(new Set([...shown, ...fresh.map((reply) => reply.ref)]));
 
-  const timed = state.emails.filter(
-    (email) =>
-      email.origin === "timer" && ["draft", "failed", "unconfirmed"].includes(email.status),
-  );
+  const timed = trayEmails(state.emails, inChat);
   const failed = state.followUps.filter(
     (followUp) => followUp.status === "cancelled" && followUp.cancelReason === "failed",
   );

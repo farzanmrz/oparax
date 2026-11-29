@@ -52,7 +52,7 @@ export function BotChat({ initial }: { readonly initial: BotState }) {
                 placeholder={chat.placeholder(state.bot.name)}
                 history={state.history}
                 intro={intro}
-                tray={<Tray />}
+                tray={(inChat) => <Tray inChat={inChat} />}
                 cards
                 capReached={state.limits.capReached}
                 holdMessages={held}
