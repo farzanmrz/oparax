@@ -196,8 +196,9 @@ export async function reachComputer(bot: BotRef): Promise<Reached> {
   const row = await readRow(bot.id);
   const wasRunning = isRunning(row);
   if (!wasRunning) await writeRow(bot, { status: "starting" });
+  let vm: Sandbox | null = null;
   try {
-    const vm = await Sandbox.getOrCreate({
+    vm = await Sandbox.getOrCreate({
       name: computerName(bot.id),
       resume: true,
       persistent: true,
@@ -207,17 +208,11 @@ export async function reachComputer(bot: BotRef): Promise<Reached> {
       keepLastSnapshots: { count: 1 },
       networkPolicy: NETWORK_POLICY,
     });
-    const endpoint = new URL(vm.domain(PROXY_PORT));
-    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) {
-      throw new Error("computer: the computer's address is not plain https");
-    }
-    const dir = await installRuntime(vm);
-    if (!(await startRuntime(vm, dir))) throw new Error("computer: the runtime did not start");
-
     const session = vm.currentSession().sessionId;
     let until = vm.expiresAt?.getTime();
     if (!until) throw new Error("computer: the SDK reported no stop time");
-    // A session's first minutes are recorded once, however many callers reach it.
+    // A session's first minutes are recorded once, however many callers reach it, and before the
+    // runtime is installed: start-up time and a start that fails are spending too.
     await recordUsage({
       userId: bot.user_id,
       botId: bot.id,
@@ -226,6 +221,13 @@ export async function reachComputer(bot: BotRef): Promise<Reached> {
       basis: "bound",
       externalId: `computer:${session}`,
     });
+    const endpoint = new URL(vm.domain(PROXY_PORT));
+    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) {
+      throw new Error("computer: the computer's address is not plain https");
+    }
+    const dir = await installRuntime(vm);
+    if (!(await startRuntime(vm, dir))) throw new Error("computer: the runtime did not start");
+
     const left = until - Date.now();
     if (left < COMPUTER_EXTEND_MINUTES * MINUTE) {
       const added = COMPUTER_IDLE_MINUTES * MINUTE - left;
@@ -264,6 +266,9 @@ export async function reachComputer(bot: BotRef): Promise<Reached> {
         distinctId: bot.user_id,
       },
     );
+    // A machine this call started is shut down so a failed start stops costing; one that was
+    // already running is someone else's and keeps running. A failed stop still answers the start.
+    if (!wasRunning && vm) await vm.stop().catch(() => {});
     await writeRow(bot, { status: "failed" });
     return { ok: false, error: "computerFailed" };
   }
