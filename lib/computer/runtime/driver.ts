@@ -171,6 +171,52 @@ async function guard(page, approved) {
 
 const settle = (page) => page.waitForNetworkIdle({ idleTime: 500, timeout: 8000 }).catch(() => {});
 
+// A tab the page opens loads before a guard can be set on it: puppeteer documents no hook ahead
+// of a new tab's first request. So the page's own ways to open one (a link with a target, and
+// window.open) are caught in the page and open nothing; the driver opens each address itself in a
+// tab guarded before it loads. An address the hook cannot report opens nothing.
+const POPUP_HOOK = 'oparaxPopup';
+const MAX_POPUPS = 3;
+function hookPopups(hook) {
+  if (window.__oparaxPopups) return;
+  window.__oparaxPopups = true;
+  const send = (raw) => { try { window[hook](new URL(String(raw), location.href).href); } catch {} };
+  window.open = function (url) { if (url) send(url); return null; };
+  document.addEventListener('click', (event) => {
+    const link = event.target && event.target.closest ? event.target.closest('a[href]') : null;
+    if (!link) return;
+    const target = (link.getAttribute('target') || '').toLowerCase();
+    if (!target || target === '_self' || target === '_top' || target === '_parent') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    send(link.href);
+  }, true);
+}
+async function catchPopups(page) {
+  const wanted = [];
+  await page.exposeFunction(POPUP_HOOK, (url) => {
+    if (typeof url === 'string' && url.length <= 2048 && wanted.length < MAX_POPUPS) wanted.push(url);
+  }).catch(() => {});
+  await page.evaluateOnNewDocument(hookPopups, POPUP_HOOK).catch(() => {});
+  await page.evaluate(hookPopups, POPUP_HOOK).catch(() => {});
+  return wanted;
+}
+
+// Opens one address the page asked for in a new tab, under the guard from its first request.
+async function openPopup(b, url, approved) {
+  const stop = await verdict(url, approved);
+  if (stop) return stop;
+  const tab = await b.newPage();
+  const watch = await guard(tab, approved);
+  try {
+    await tab.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    await settle(tab);
+  } finally {
+    await watch.release();
+  }
+  return watch.state.stopped;
+}
+
 async function act(page, command, approved) {
   if (command.cmd === 'open') {
     const stop = await verdict(command.url, approved);
@@ -271,9 +317,11 @@ async function run(command) {
     b.on('targetcreated', onTarget);
     let result;
     let stopped = null;
+    let popups = [];
     try {
       const page = await activePage(b);
       await page.bringToFront().catch(() => {});
+      popups = await catchPopups(page);
       const watch = await guard(page, approved);
       try {
         result = await act(page, command, approved);
@@ -284,7 +332,8 @@ async function run(command) {
     } finally {
       b.off('targetcreated', onTarget);
     }
-    // A tab the page opened during the command follows the same policy.
+    for (const url of popups) stopped = stopped || (await openPopup(b, url, approved));
+    // A tab opened some other way during the command is checked after it loaded.
     for (const page of await Promise.all(opened)) {
       if (!page) continue;
       await settle(page);
