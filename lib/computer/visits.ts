@@ -52,7 +52,8 @@ export async function driveCounted(
     track("cap_reached", { limit: "linkedin" }, bot.user_id);
     return { ok: false, error: "linkedinCapReached" };
   }
-  return drive(bot, command, [first.profile]);
+  // The repeat finishes a command already begun, so a cap crossed meanwhile does not waste the visit.
+  return drive(bot, command, { approve: [first.profile], capOnlySpend: true });
 }
 
 /** What a computer tool returns when its command did not complete (S9 note cards, section 5). */

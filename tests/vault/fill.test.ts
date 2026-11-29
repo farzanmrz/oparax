@@ -78,7 +78,22 @@ describe("filling a login", () => {
       .mockResolvedValueOnce({ ok: true, url: "https://example.com/" })
       .mockResolvedValueOnce({ ok: true, url: "https://www.linkedin.com/" });
     await fillLogin(BOT, LOGIN);
-    expect(drive).toHaveBeenLastCalledWith(BOT, { cmd: "open", url: "https://linkedin.com/" });
+    expect(drive).toHaveBeenLastCalledWith(
+      BOT,
+      { cmd: "open", url: "https://linkedin.com/" },
+      { capOnlySpend: true },
+    );
+  });
+
+  test("a cap reached during the fill answers capReached, not failed", async () => {
+    drive.mockResolvedValue({ ok: false, error: "capReached" });
+    expect(await fillLogin(BOT, LOGIN)).toBe("capReached");
+    drive
+      .mockResolvedValueOnce({ ok: true, url: "https://example.com/" })
+      .mockResolvedValueOnce({ ok: false, error: "capReached" });
+    expect(await fillLogin(BOT, LOGIN)).toBe("capReached");
+    expect(fillOnComputer).not.toHaveBeenCalled();
+    expect(fillAnswer("capReached", "linkedin.com")).toMatchObject({ code: "capReached" });
   });
 
   test("the owner holding control means the owner is needed, and nothing is typed", async () => {
@@ -149,6 +164,10 @@ describe("https only", () => {
       .mockResolvedValueOnce({ ok: true, url: "https://www.linkedin.com/" });
     await fillLogin(BOT, LOGIN);
     expect(drive).toHaveBeenCalledTimes(2);
-    expect(drive).toHaveBeenLastCalledWith(BOT, { cmd: "open", url: "https://linkedin.com/" });
+    expect(drive).toHaveBeenLastCalledWith(
+      BOT,
+      { cmd: "open", url: "https://linkedin.com/" },
+      { capOnlySpend: true },
+    );
   });
 });

@@ -41,14 +41,16 @@ const answerSchema = z.union([
 /**
  * S14: one browser command on the bot's computer, which it starts or extends first (so the cap
  * check and the usage row come with it). `approve` carries the server's approval of LinkedIn
- * profiles by their normalized name, after the visit was counted.
+ * profiles by their normalized name, after the visit was counted. `capOnlySpend` is for a
+ * command that continues work already begun on a running computer (sandbox.ts).
  */
 export async function drive(
   bot: Pick<Tables<"bots">, "id" | "user_id">,
   command: Command,
-  approve?: string[],
+  options: { approve?: string[]; capOnlySpend?: boolean } = {},
 ): Promise<DriveResult> {
-  const reached = await reachComputer(bot);
+  const { approve, capOnlySpend } = options;
+  const reached = await reachComputer(bot, { capOnlySpend });
   if (!reached.ok) return reached;
   const { vm, dir } = reached.computer;
   const run = await vm.runCommand({

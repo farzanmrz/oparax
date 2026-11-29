@@ -56,5 +56,6 @@ export async function POST(request: Request, { params }: Params) {
   }
   const reached = await reachComputer(owned.bot);
   if (!reached.ok) return NextResponse.json({ ok: false, error: reached.error });
-  return NextResponse.json({ ok: true, extended: true });
+  if (reached.capped) return NextResponse.json({ ok: false, error: "capReached" });
+  return NextResponse.json({ ok: true, extended: reached.extended });
 }

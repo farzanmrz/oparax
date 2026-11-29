@@ -51,11 +51,20 @@ export async function fillLogin(
 ): Promise<FillResult | "login_changed"> {
   await setFilling(bot.id, true);
   try {
-    const here = await drive(bot, { cmd: "read" });
+    // signIn started the computer within the cap; these drives only use what it paid for.
+    const here = await drive(bot, { cmd: "read" }, { capOnlySpend: true });
     if (!here.ok && here.error === "busy") return "needs_owner";
+    if (!here.ok && here.error === "capReached") return "capReached";
     if (!here.ok || !onSite(here.url, login.site)) {
-      const opened = await drive(bot, { cmd: "open", url: `https://${login.site}/` });
-      if (!opened.ok) return opened.error === "busy" ? "needs_owner" : "failed";
+      const opened = await drive(
+        bot,
+        { cmd: "open", url: `https://${login.site}/` },
+        { capOnlySpend: true },
+      );
+      if (!opened.ok) {
+        if (opened.error === "busy") return "needs_owner";
+        return opened.error === "capReached" ? "capReached" : "failed";
+      }
     }
     const password = await readPassword(login.secret_id);
     // A replacement rewrites the same secret in place, so the password just read may be newer than
@@ -88,6 +97,8 @@ export function fillAnswer(
       return {
         text: `The page open on the computer is not ${site}, so nothing was typed. Tell the owner the sign-in did not happen.`,
       };
+    case "capReached":
+      return computerFailure("capReached");
     case "failed":
       return {
         text: `The sign-in to ${site} did not complete. Do not try again on your own; tell the owner and keep to the public web.`,

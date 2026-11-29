@@ -7,7 +7,7 @@ import { FILL_SECONDS } from "@/lib/limits";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
 
-export type FillResult = "signed_in" | "needs_owner" | "wrong_site" | "failed";
+export type FillResult = "signed_in" | "needs_owner" | "wrong_site" | "failed" | "capReached";
 
 const answerSchema = z.object({
   result: z.enum(["signed_in", "needs_owner", "wrong_site", "failed"]),
@@ -30,8 +30,9 @@ export async function fillOnComputer(
   bot: Pick<Tables<"bots">, "id" | "user_id">,
   login: { site: string; username: string; password: string },
 ): Promise<FillResult> {
-  const reached = await reachComputer(bot);
-  if (!reached.ok) return "failed";
+  // The sign-in already started the computer; only a new start is refused at the cap.
+  const reached = await reachComputer(bot, { capOnlySpend: true });
+  if (!reached.ok) return reached.error === "capReached" ? "capReached" : "failed";
   const { vm, endpoint } = reached.computer;
   const { grant } = await makeGrant(vm, "fill");
   await setFilling(bot.id, true);

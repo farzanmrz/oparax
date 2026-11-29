@@ -42,7 +42,12 @@ describe("the LinkedIn daily count", () => {
     drive.mockResolvedValueOnce(needed).mockResolvedValueOnce({ ok: true, text: "Jane Doe, CEO" });
     expect(await driveCounted(bot, command)).toEqual({ ok: true, text: "Jane Doe, CEO" });
     expect(drive).toHaveBeenCalledTimes(2);
-    expect(drive.mock.calls[1]).toEqual([bot, command, ["in:jane-doe"]]);
+    // The repeat uses the computer already paid for, so a cap crossed meanwhile wastes no visit.
+    expect(drive.mock.calls[1]).toEqual([
+      bot,
+      command,
+      { approve: ["in:jane-doe"], capOnlySpend: true },
+    ]);
   });
 
   test("the count is kept per saved login at the limit of 40", async () => {

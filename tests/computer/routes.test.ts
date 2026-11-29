@@ -72,6 +72,8 @@ beforeEach(() => {
   reachComputer.mockReset().mockResolvedValue({
     ok: true,
     computer: { vm: {}, endpoint: "https://vm.example" },
+    extended: true,
+    capped: false,
   });
   runningComputer.mockReset().mockResolvedValue(null);
   proxy.mockReset();
@@ -158,5 +160,19 @@ describe("keeping the computer awake", () => {
       extended: true,
     });
     expect(reachComputer).toHaveBeenCalledTimes(1);
+  });
+
+  test("an extension refused at the cap answers capReached, not extended", async () => {
+    proxy.mockResolvedValue(Response.json({ lastInput: NOW.getTime() - 1_000 }));
+    reachComputer.mockResolvedValue({
+      ok: true,
+      computer: { vm: {}, endpoint: "https://vm.example" },
+      extended: false,
+      capped: true,
+    });
+    expect(await (await routes.extend.POST(post({ epoch: 4 }), params)).json()).toEqual({
+      ok: false,
+      error: "capReached",
+    });
   });
 });

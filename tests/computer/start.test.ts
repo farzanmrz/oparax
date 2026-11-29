@@ -5,6 +5,8 @@ let db: FakeDb;
 const recordUsage = vi.fn();
 const stop = vi.fn();
 const getOrCreate = vi.fn();
+const get = vi.fn();
+const extendTimeout = vi.fn();
 const overCap = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
@@ -15,7 +17,10 @@ vi.mock("@/lib/usage/ledger", () => ({
   recordUsage: (...a: unknown[]) => recordUsage(...a),
 }));
 vi.mock("@vercel/sandbox", () => ({
-  Sandbox: { getOrCreate: (...a: unknown[]) => getOrCreate(...a) },
+  Sandbox: {
+    getOrCreate: (...a: unknown[]) => getOrCreate(...a),
+    get: (...a: unknown[]) => get(...a),
+  },
 }));
 
 const { reachComputer } = await import("@/lib/computer/sandbox");
@@ -38,6 +43,8 @@ beforeEach(() => {
     domain: () => "http://vm.example",
     stop,
   });
+  get.mockReset().mockRejectedValue(new Error("no sandbox"));
+  extendTimeout.mockReset().mockResolvedValue(undefined);
   db = fakeDb({ tables: { computers: [] } });
   db.on("sb_claim_run", () => true);
 });
@@ -117,5 +124,80 @@ describe("starting the computer", () => {
     });
     expect(getOrCreate).not.toHaveBeenCalled();
     expect(recordUsage).not.toHaveBeenCalled();
+  });
+});
+
+/** A machine that really runs, with `minutesLeft` before it stops, whose every command succeeds. */
+function runningVm(minutesLeft: number) {
+  const vm = {
+    status: "running",
+    currentSession: () => ({ sessionId: "sess-2" }),
+    expiresAt: new Date(NOW.getTime() + minutesLeft * 60_000),
+    domain: () => "https://vm.example",
+    runCommand: async () => ({ exitCode: 0, stdout: async () => "ready" }),
+    writeFiles: async () => {},
+    extendTimeout,
+    stop,
+  };
+  getOrCreate.mockResolvedValue(vm);
+  get.mockResolvedValue(vm);
+  db.rows("computers").push({
+    bot_id: BOT,
+    user_id: USER,
+    status: "ready",
+    granted_until: vm.expiresAt.toISOString(),
+  });
+  return vm;
+}
+
+describe("the daily cap on a computer already paid for", () => {
+  test("over the cap, a running computer stays usable for take control and the fill", async () => {
+    runningVm(10);
+    overCap.mockResolvedValue(true);
+    expect(await reachComputer({ id: BOT, user_id: USER }, { capOnlySpend: true })).toMatchObject({
+      ok: true,
+      extended: false,
+      capped: false,
+    });
+  });
+
+  test("over the cap, every other caller is still refused on entry", async () => {
+    runningVm(10);
+    overCap.mockResolvedValue(true);
+    expect(await reachComputer({ id: BOT, user_id: USER })).toEqual({
+      ok: false,
+      error: "capReached",
+    });
+  });
+
+  test("over the cap, capOnlySpend still refuses to start a sleeping computer", async () => {
+    overCap.mockResolvedValue(true);
+    expect(await reachComputer({ id: BOT, user_id: USER }, { capOnlySpend: true })).toEqual({
+      ok: false,
+      error: "capReached",
+    });
+    expect(getOrCreate).not.toHaveBeenCalled();
+  });
+
+  test("a start that crossed the cap buys no extension and says so", async () => {
+    runningVm(2);
+    // Under the cap on entry, over it by the time the extension would be bought.
+    overCap.mockResolvedValueOnce(false).mockResolvedValue(true);
+    expect(await reachComputer({ id: BOT, user_id: USER })).toMatchObject({
+      ok: true,
+      extended: false,
+      capped: true,
+    });
+    expect(extendTimeout).not.toHaveBeenCalled();
+  });
+
+  test("under the cap, a computer close to stopping is extended", async () => {
+    runningVm(2);
+    expect(await reachComputer({ id: BOT, user_id: USER })).toMatchObject({
+      ok: true,
+      extended: true,
+      capped: false,
+    });
+    expect(extendTimeout).toHaveBeenCalledTimes(1);
   });
 });

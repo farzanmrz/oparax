@@ -39,7 +39,8 @@ export async function POST(request: Request, { params }: Params) {
     return NextResponse.json({ ok: false, error: "stale" }, { status: 409 });
   }
 
-  const reached = take ? await reachComputer(bot) : null;
+  // Taking control of a computer that already runs is not new spending; only a start is capped.
+  const reached = take ? await reachComputer(bot, { capOnlySpend: true }) : null;
   if (reached && !reached.ok) return NextResponse.json({ ok: false, error: reached.error });
 
   const { data: moved, error } = await createAdminClient().rpc("sb_move_control", {

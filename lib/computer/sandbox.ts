@@ -51,8 +51,13 @@ const NETWORK_POLICY: NetworkPolicy = {
 type BotRef = Pick<Tables<"bots">, "id" | "user_id">;
 export type Computer = { vm: Sandbox; dir: string; endpoint: string; grantedUntil: number };
 export type Reached =
-  | { ok: true; computer: Computer }
+  | { ok: true; computer: Computer; extended: boolean; capped: boolean }
   | { ok: false; error: "capReached" | "computerFailed" };
+/**
+ * `capOnlySpend` lets a caller keep using a computer that is already paid for after the day's cap:
+ * the cap then refuses only a start. Every other caller is refused at the cap on entry (shared.md).
+ */
+type ReachOptions = { capOnlySpend?: boolean };
 
 export function computerName(botId: string): string {
   return `${COMPUTER_PREFIX}${botId}`;
@@ -188,10 +193,11 @@ async function writeRow(bot: BotRef, patch: Partial<Tables<"computers">>): Promi
 /**
  * The only code that reaches a bot's sandbox by name (S14). It checks the daily cap, starts or
  * resumes the computer, extends a running one that is close to stopping, records the granted
- * minutes and stores the stop time the SDK reports.
+ * minutes and stores the stop time the SDK reports. No extension is bought over the cap.
  */
-export async function reachComputer(bot: BotRef): Promise<Reached> {
-  if (await overCap(bot.user_id)) {
+export async function reachComputer(bot: BotRef, options: ReachOptions = {}): Promise<Reached> {
+  const refuse = options.capOnlySpend ? !(await liveSandbox(bot.id)) : true;
+  if (refuse && (await overCap(bot.user_id))) {
     track("cap_reached", { limit: "spend" }, bot.user_id);
     return { ok: false, error: "capReached" };
   }
@@ -239,7 +245,13 @@ export async function reachComputer(bot: BotRef): Promise<Reached> {
     if (!(await startRuntime(vm, dir))) throw new Error("computer: the runtime did not start");
 
     const left = until - Date.now();
-    if (left < COMPUTER_EXTEND_MINUTES * MINUTE) {
+    let extended = false;
+    let capped = false;
+    if (left < COMPUTER_EXTEND_MINUTES * MINUTE && (await overCap(bot.user_id))) {
+      // A slow start can cross the cap; time already paid for stays usable, no more is bought.
+      capped = true;
+    } else if (left < COMPUTER_EXTEND_MINUTES * MINUTE) {
+      extended = true;
       const added = COMPUTER_IDLE_MINUTES * MINUTE - left;
       await vm.extendTimeout(added);
       // The stored stop time is the one the SDK reports after the extension, never our sum.
@@ -267,7 +279,12 @@ export async function reachComputer(bot: BotRef): Promise<Reached> {
       last_active_at: new Date().toISOString(),
     });
     if (!wasRunning) track("computer_started", {}, bot.user_id);
-    return { ok: true, computer: { vm, dir, endpoint: endpoint.origin, grantedUntil: until } };
+    return {
+      ok: true,
+      computer: { vm, dir, endpoint: endpoint.origin, grantedUntil: until },
+      extended,
+      capped,
+    };
   } catch (error) {
     reportServerLog(
       "computer: start failed",
@@ -320,16 +337,30 @@ export async function runningComputer(
 ): Promise<{ vm: Sandbox; endpoint: string } | null> {
   const row = await readRow(bot.id);
   if (!isRunning(row) || !row?.endpoint) return null;
-  const vm = await Sandbox.get({ name: computerName(bot.id), resume: false });
-  // A stopped sandbox would resume on the next command, so it is checked first.
-  if (vm.status !== "running" || (vm.expiresAt?.getTime() ?? 0) < Date.now() + 10_000) return null;
-  return { vm, endpoint: row.endpoint };
+  const vm = await liveSandbox(bot.id);
+  return vm ? { vm, endpoint: row.endpoint } : null;
+}
+
+/**
+ * The sandbox only while it really runs with more than a moment left; null when it is stopped or
+ * cannot be read. A stopped sandbox would resume on the next command, so it is checked first.
+ */
+async function liveSandbox(botId: string): Promise<Sandbox | null> {
+  try {
+    const vm = await Sandbox.get({ name: computerName(botId), resume: false });
+    return vm.status === "running" && (vm.expiresAt?.getTime() ?? 0) > Date.now() + 10_000
+      ? vm
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** S14: makes sure the bot's computer runs, within the daily cap. */
 export async function ensureComputer(
   bot: BotRef,
+  options: ReachOptions = {},
 ): Promise<{ ok: true } | { ok: false; error: "capReached" | "computerFailed" }> {
-  const reached = await reachComputer(bot);
+  const reached = await reachComputer(bot, options);
   return reached.ok ? { ok: true } : reached;
 }
