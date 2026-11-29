@@ -60,8 +60,8 @@ export default function RootLayout({
       <body className="antialiased">
         <BotIdClient
           protect={[
-            { path: "/api/build", method: "POST" },
-            { path: "/api/waitlist", method: "POST" },
+            { path: "/api/bots", method: "POST" },
+            { path: "/api/welcome/session", method: "POST" },
           ]}
         />
         {/* Dark by default; the person can switch to light (owner, September 23). */}
