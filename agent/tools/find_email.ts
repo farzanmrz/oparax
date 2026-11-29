@@ -2,6 +2,7 @@ import { defineDynamic, defineTool } from "eve/tools";
 import { z } from "zod";
 import { codes } from "@/components/chat/copy";
 import { botOf, principalOf } from "@/lib/agent/ctx";
+import { LOOKUP_STALE_SECONDS } from "@/lib/limits";
 import { type Lookup, lookupStatus, submitLookup, workAddress } from "@/lib/rocketreach/client";
 import { markInvalid, readKey } from "@/lib/rocketreach/key";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -9,8 +10,18 @@ import type { Tables } from "@/lib/supabase/database.types";
 
 type Person = Pick<
   Tables<"people">,
-  "id" | "name" | "company" | "profile_url" | "email" | "lookup_state" | "lookup_ref"
+  | "id"
+  | "name"
+  | "company"
+  | "profile_url"
+  | "email"
+  | "lookup_state"
+  | "lookup_ref"
+  | "lookup_claimed_at"
 >;
+
+const NOT_CONFIRMED =
+  "Nothing was looked up: an earlier lookup for this person was not confirmed. Tell the owner to check their RocketReach account before trying again.";
 
 // RocketReach answers that clearly declined the lookup, so nothing was charged and it may be
 // tried again; any other failure leaves the submission unknown.
@@ -33,7 +44,7 @@ function isLinkedIn(raw: string | null): raw is string {
 async function readPerson(botId: string, personId: string): Promise<Person | null> {
   const { data, error } = await createAdminClient()
     .from("people")
-    .select("id, name, company, profile_url, email, lookup_state, lookup_ref")
+    .select("id, name, company, profile_url, email, lookup_state, lookup_ref, lookup_claimed_at")
     .eq("id", personId)
     .eq("bot_id", botId)
     .maybeSingle();
@@ -126,8 +137,23 @@ const findEmail = defineTool({
     if (person.lookup_state === "done") {
       return "Nothing was looked up: RocketReach already answered for this person and found no verified work address.";
     }
-    if (person.lookup_state === "unknown") {
-      return "Nothing was looked up: an earlier lookup for this person was not confirmed. Tell the owner to check their RocketReach account before trying again.";
+    if (person.lookup_state === "unknown") return NOT_CONFIRMED;
+    // A claim with no RocketReach id stored long after it was made was cut off before the answer:
+    // whether RocketReach received it is unknown, so it is never submitted again automatically.
+    const claimedAt = person.lookup_claimed_at ? Date.parse(person.lookup_claimed_at) : Number.NaN;
+    if (
+      person.lookup_state === "pending" &&
+      !person.lookup_ref &&
+      Date.now() - claimedAt > LOOKUP_STALE_SECONDS * 1000
+    ) {
+      const { error } = await createAdminClient()
+        .from("people")
+        .update({ lookup_state: "unknown" })
+        .eq("id", person.id)
+        .eq("lookup_state", "pending")
+        .is("lookup_ref", null);
+      if (error) fail("stale lookup write", error);
+      return NOT_CONFIRMED;
     }
 
     // The claim makes the submission happen once, however many calls race for it.

@@ -37,6 +37,11 @@ export const MODEL_ID = "spacexai/grok-4.7";
 export const JOB_MINUTES = 5;
 /** Assistant's default: how often an open, idle chat asks for state. */
 export const IDLE_POLL_SECONDS = 30;
+/**
+ * Assistant's default: a RocketReach lookup claimed this long ago with no id stored was cut off
+ * between its claim and RocketReach's answer. Longer than any function may run (800 seconds).
+ */
+export const LOOKUP_STALE_SECONDS = 900;
 /** Assistant's default: an older reply the bot already answered is shown cut to this many characters. */
 export const ANSWERED_REPLY_CHARS = 300;
 /** Assistant's default: after this a `creating` inbox is looked up, not re-created. */

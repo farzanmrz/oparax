@@ -140,6 +140,27 @@ describe("the RocketReach lookup", () => {
     expect(calls()).toEqual([]);
   });
 
+  test("a lookup cut off between its claim and the answer becomes unconfirmed, never resent", async () => {
+    setup({
+      lookup_state: "pending",
+      lookup_ref: null,
+      lookup_claimed_at: new Date(Date.now() - 16 * 60_000).toISOString(),
+    });
+    expect(await (await tool()).execute({ personId: PERSON }, ctx)).toMatch(/not confirmed/);
+    expect(calls()).toEqual([]);
+    expect(db.find("people", PERSON)?.lookup_state).toBe("unknown");
+  });
+
+  test("a recent claim with no answer yet still reads as running", async () => {
+    setup({
+      lookup_state: "pending",
+      lookup_ref: null,
+      lookup_claimed_at: new Date(Date.now() - 60_000).toISOString(),
+    });
+    expect(await (await tool()).execute({ personId: PERSON }, ctx)).toMatch(/already running/);
+    expect(db.find("people", PERSON)?.lookup_state).toBe("pending");
+  });
+
   test("an unclear submission is left unknown and is not retried", async () => {
     setup();
     rocketreach.mockResolvedValueOnce(new Response("oops", { status: 500 }));
