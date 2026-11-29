@@ -1,0 +1,166 @@
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+const request = vi.fn();
+const dnsLookup = vi.fn();
+vi.mock("node:https", () => ({ request: (...a: unknown[]) => request(...a) }));
+vi.mock("node:dns", () => ({ lookup: (...a: unknown[]) => dnsLookup(...a) }));
+
+const { checkedLookup, fetchPublic, isPublic, parseTarget, readable } = await import(
+  "@/lib/net/fetch-public"
+);
+
+/** The next https request answers this status, these headers and this body. */
+function answer(status: number, headers: Record<string, string>, body = "") {
+  request.mockImplementationOnce((_url: URL, _options: unknown, callback: (r: unknown) => void) => {
+    const req = Object.assign(new EventEmitter(), {
+      end() {
+        const response = Object.assign(new PassThrough(), { statusCode: status, headers });
+        callback(response);
+        response.end(body);
+      },
+    });
+    return req;
+  });
+}
+
+const PAGE = `<html><head><title>Acme team</title><script>var token="SCRIPT-TEXT"</script></head><body><p>Jane Doe is the CEO of Acme.</p><script>document.body.innerHTML="INJECTED"</script></body></html>`;
+
+beforeEach(() => {
+  request.mockReset();
+  dnsLookup.mockReset();
+});
+
+describe("which addresses may be fetched", () => {
+  test("https on port 443 without credentials is a target, with the fragment dropped", () => {
+    expect(parseTarget("https://acme.com/team#jane")?.toString()).toBe("https://acme.com/team");
+    expect(parseTarget("https://acme.com:443/")).not.toBeNull();
+  });
+
+  test.each([
+    "http://acme.com/",
+    "https://acme.com:8443/",
+    "https://user:pass@acme.com/",
+    "https://www.linkedin.com/in/jane",
+    "https://uk.linkedin.com/in/jane",
+    "not a url",
+  ])("%s is invalid", async (url) => {
+    expect(parseTarget(url)).toBeNull();
+    expect(await fetchPublic(url)).toEqual({ ok: false, error: "invalid_url" });
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe("which network addresses are public", () => {
+  test.each([
+    "127.0.0.1",
+    "10.0.0.5",
+    "172.16.4.1",
+    "192.168.1.1",
+    "169.254.169.254",
+    "100.64.0.1",
+    "0.0.0.0",
+    "224.0.0.1",
+    "::1",
+    "::",
+    "::ffff:127.0.0.1",
+    "::ffff:10.0.0.1",
+    "fc00::1",
+    "fd12:3456::1",
+    "fe80::1",
+    "ff02::1",
+    "not-an-ip",
+  ])("%s is blocked", (address) => {
+    expect(isPublic(address)).toBe(false);
+  });
+
+  test("a public IPv6 address is allowed", () => {
+    expect(isPublic("2606:4700:4700::1111")).toBe(true);
+  });
+
+  test.each([
+    "https://127.0.0.1/",
+    "https://169.254.169.254/latest/meta-data",
+    "https://[::1]/",
+    "https://[::ffff:10.0.0.1]/",
+  ])("a literal private address %s is refused before any connection", async (url) => {
+    expect(await fetchPublic(url)).toEqual({ ok: false, error: "blocked_address" });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  test("a name that resolves to a private address is refused at the connection", () => {
+    dnsLookup.mockImplementation((_host, _options, done) =>
+      done(null, [
+        { address: "2606:4700:4700::1111", family: 6 },
+        { address: "10.0.0.7", family: 4 },
+      ]),
+    );
+    const done = vi.fn();
+    checkedLookup("internal.acme.com", {}, done);
+    expect(done.mock.calls[0][0]).toBeInstanceOf(Error);
+  });
+
+  test("a name that resolves only to public addresses connects to the address checked", () => {
+    dnsLookup.mockImplementation((_host, _options, done) =>
+      done(null, [{ address: "2606:4700:4700::1111", family: 6 }]),
+    );
+    const done = vi.fn();
+    checkedLookup("acme.com", {}, done);
+    expect(done).toHaveBeenCalledWith(null, "2606:4700:4700::1111", 6);
+  });
+});
+
+describe("redirects", () => {
+  test("a redirect to a private address is blocked", async () => {
+    answer(302, { location: "https://10.0.0.1/admin" });
+    expect(await fetchPublic("https://acme.com/")).toEqual({ ok: false, error: "blocked_address" });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  test("a redirect to plain http is invalid", async () => {
+    answer(301, { location: "http://acme.com/" });
+    expect(await fetchPublic("https://acme.com/")).toEqual({ ok: false, error: "invalid_url" });
+  });
+
+  test("4 redirects are followed and a 5th is unavailable", async () => {
+    for (let i = 1; i <= 4; i++) answer(302, { location: `https://acme.com/${i}` });
+    answer(200, { "content-type": "text/html" }, PAGE);
+    expect(await fetchPublic("https://acme.com/")).toMatchObject({
+      ok: true,
+      finalUrl: "https://acme.com/4",
+    });
+
+    for (let i = 1; i <= 5; i++) answer(302, { location: `https://acme.com/${i}` });
+    expect(await fetchPublic("https://acme.com/")).toEqual({ ok: false, error: "unavailable" });
+  });
+});
+
+describe("the page", () => {
+  test("only HTML is read", async () => {
+    answer(200, { "content-type": "application/pdf" });
+    expect(await fetchPublic("https://acme.com/x.pdf")).toEqual({
+      ok: false,
+      error: "unsupported",
+    });
+  });
+
+  test("a page over the size limit is too large", async () => {
+    answer(200, { "content-type": "text/html" }, "x".repeat(200));
+    expect(await fetchPublic("https://acme.com/", { maxBytes: 100 })).toEqual({
+      ok: false,
+      error: "too_large",
+    });
+  });
+
+  test("scripts never reach the readable text", async () => {
+    answer(200, { "content-type": "text/html; charset=utf-8" }, PAGE);
+    const result = await fetchPublic("https://acme.com/");
+    expect(result).toMatchObject({ ok: true, title: "Acme team" });
+    const text = result.ok ? result.text : "";
+    expect(text).toContain("Jane Doe is the CEO of Acme.");
+    expect(text).not.toContain("SCRIPT-TEXT");
+    expect(text).not.toContain("INJECTED");
+    expect(readable(PAGE, "https://acme.com/").text).not.toContain("token");
+  });
+});
