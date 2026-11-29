@@ -540,6 +540,15 @@ describe("repeating an uncertain send", () => {
     expect(stored()).toMatchObject({ status: "unconfirmed", held: null });
   });
 
+  test("a rejected repeat says nothing about the first call, so the email stays unconfirmed", async () => {
+    const row = inWindow();
+    setup({ email: row });
+    sendMessage.mockResolvedValue(refused("definite", 401, "unauthorized"));
+    await settleUnconfirmed(bot() as never, row as never);
+    expect(stored().status).toBe("unconfirmed");
+    expect(track).not.toHaveBeenCalledWith("email_failed", {}, USER);
+  });
+
   test("no repeat goes to an address suppressed since; a match in the sent mail still finishes it", async () => {
     const row = inWindow();
     setup({

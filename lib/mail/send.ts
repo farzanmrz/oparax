@@ -459,11 +459,11 @@ export async function settleUnconfirmed(bot: Bot, email: Email, canDeliver = tru
   // the email is still wanted: the address not suppressed since, no reply to a follow-up since.
   if (canDeliver && inWindow && (await stillWanted(email))) {
     const answer = await deliver(bot, email);
-    // 409 is a request still in flight or a changed payload; both stay unconfirmed. A repeat
-    // answered from the original send left at the claim, not now.
-    if (answer.ok || answer.kind === "definite") {
-      await record(bot, email, answer, "bot", email.claimed_at ?? undefined);
-    }
+    // Only a success is recorded. A rejected repeat (a 401, say) says nothing about the first
+    // call, which may have gone out; 409 is a request still in flight or a changed payload. All
+    // stay unconfirmed, and the sent-mail check decides after the window. A repeat answered from
+    // the original send left at the claim, not now.
+    if (answer.ok) await record(bot, email, answer, "bot", email.claimed_at ?? undefined);
     return;
   }
   const found = await findInSentMail(bot, email);

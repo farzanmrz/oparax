@@ -79,7 +79,9 @@ function interceptingPage() {
   const answers: string[] = [];
   let intercepting = false;
   const page = {
-    setRequestInterception: async (on: boolean) => void (intercepting = on),
+    setRequestInterception: async (on: boolean) => {
+      intercepting = on;
+    },
     on: (_: string, fn: (request: Request) => void) => void listeners.push(fn),
     off: (_: string, fn: (request: Request) => void) =>
       void listeners.splice(listeners.indexOf(fn), 1),
