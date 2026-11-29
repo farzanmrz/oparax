@@ -143,3 +143,18 @@ describe("this tab's own hand back", () => {
     expect(container.textContent).toContain("Take control");
   });
 });
+
+describe("the view closing while offline", () => {
+  test("a release that cannot reach the app shows the closed view with Open again", async () => {
+    answers.control.push(() => {
+      throw new TypeError("Failed to fetch");
+    });
+    await act(async () => closeView?.());
+    expect(viewKind()).toBeNull();
+    expect(container.textContent).toContain("The view closed. The bot has control.");
+    expect(container.textContent).toContain("Open again");
+    posts.length = 0;
+    await act(async () => window.dispatchEvent(new Event("pagehide")));
+    expect(posts).toEqual([]);
+  });
+});

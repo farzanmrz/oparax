@@ -162,7 +162,8 @@ export function ComputerScreen({ initial }: { readonly initial: BotState }) {
       setPhase("asleep");
       return;
     }
-    const response = await release(false);
+    // A request that fails outright (offline) is treated like one that got no answer.
+    const response = await release(false)?.catch(() => null);
     setViewEpoch(null);
     const result = (await response?.json().catch(() => null)) as Posted | null;
     if (result && !result.ok && result.error === "stale") {
