@@ -1,3 +1,4 @@
+import { calls } from "eve/events";
 import { defineDynamic, defineInstructions } from "eve/instructions";
 import { principalOf } from "@/lib/agent/ctx";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -14,7 +15,9 @@ export default defineDynamic(async (ctx) => {
   const principal = principalOf(ctx.session.auth);
   if (!principal?.botId || (principal.mode !== "bot" && principal.mode !== "timer")) return null;
   const { userId, botId, mode } = principal;
-  const bot = await ctx.memo(["bot", ctx.turn?.id ?? null], async () => {
+  // A setup_bot call earlier in this turn moves the step, so the read is taken again after it.
+  const setups = calls(ctx.view, { name: "setup_bot" }).length;
+  const bot = await ctx.memo(["bot", ctx.turn?.id ?? null, setups], async () => {
     const { data, error } = await createAdminClient()
       .from("bots")
       .select("name, instructions, setup_state")

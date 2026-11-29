@@ -1,3 +1,4 @@
+import { calls } from "eve/events";
 import { defineDynamic, defineTool } from "eve/tools";
 import { z } from "zod";
 import { botOf, principalOf } from "@/lib/agent/ctx";
@@ -29,13 +30,14 @@ const proposeEmailName = defineTool({
   },
 });
 
-// Offered only in a bot's chat while its setup is at the how to send step; the read is memoized
-// on the turn, so one turn sees one answer.
+// Offered only in a bot's chat while its setup is at the how to send step. The read is memoized on
+// the turn and on its setup_bot calls, so a step setup_bot moves on is seen in the same turn.
 export default defineDynamic(async (ctx) => {
   const principal = principalOf(ctx.session.auth);
   if (principal?.mode !== "bot" || !principal.botId) return null;
   const botId = principal.botId;
-  const step = await ctx.memo(["setup-step", ctx.turn?.id ?? null], async () => {
+  const setups = calls(ctx.view, { name: "setup_bot" }).length;
+  const step = await ctx.memo(["setup-step", ctx.turn?.id ?? null, setups], async () => {
     const { data, error } = await createAdminClient()
       .from("bots")
       .select("setup_state")
