@@ -103,7 +103,8 @@ async function repliedSinceFirst(row: Due): Promise<boolean> {
   return (count ?? 0) > 0;
 }
 
-async function processOne(row: Due, now: number): Promise<void> {
+/** "failed" when the inbox sync could not finish, so the job shows a failed run. */
+async function processOne(row: Due, now: number): Promise<"failed" | undefined> {
   const until = await claim(row.id, now);
   if (!until) return;
   const admin = createAdminClient();
@@ -121,7 +122,7 @@ async function processOne(row: Due, now: number): Promise<void> {
   // A reply or bounce that arrived but was not recorded yet cancels the follow-up here.
   if (!(await syncBotInbox(bot))) {
     await release(row.id, until);
-    return;
+    return "failed";
   }
 
   const { data: fresh, error: freshError } = await admin
@@ -174,8 +175,9 @@ async function processOne(row: Due, now: number): Promise<void> {
  * The follow-ups that are due (one account's for the open hook, every account's for the job):
  * each one is checked again against the inbox, the address, the spending cap and its tries, then
  * handed to the bot's own timer session, which writes it. This makes no model call itself.
+ * Answers how many follow-ups failed, so the job can show a failed run (shared.md S11).
  */
-export async function processDue(scope: { userId?: string }): Promise<void> {
+export async function processDue(scope: { userId?: string }): Promise<number> {
   const now = Date.now();
   let query = createAdminClient()
     .from("follow_ups")
@@ -188,15 +190,18 @@ export async function processDue(scope: { userId?: string }): Promise<void> {
   const { data: due, error } = await query;
   if (error) fail("due read", error);
 
+  let failed = 0;
   for (const row of due) {
     try {
-      await processOne(row, now);
+      if ((await processOne(row, now)) === "failed") failed += 1;
     } catch (error) {
       // One follow-up's failure is reported and the others still run; its claim runs out.
+      failed += 1;
       reportServerException(error, {
         tags: { area: "follow-ups", stage: "due" },
         distinctId: row.user_id,
       });
     }
   }
+  return failed;
 }

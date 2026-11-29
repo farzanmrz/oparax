@@ -34,7 +34,7 @@ function jobCall(authorization?: string) {
 
 beforeEach(() => {
   vi.stubEnv("CRON_SECRET", "s3cret-value");
-  processDue.mockReset().mockResolvedValue(undefined);
+  processDue.mockReset().mockResolvedValue(0);
   rpc.mockReset().mockImplementation(async (name: string) => ({
     data: name === "sb_claim_run" ? true : null,
     error: null,
@@ -48,6 +48,13 @@ describe("the follow-up job", () => {
     const response = await jobCall("Bearer s3cret-value");
     expect(response.status).toBe(200);
     expect(processDue).toHaveBeenCalledWith({});
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual(["sb_claim_run", "sb_release_run"]);
+  });
+
+  test("a run where any follow-up failed answers 500, after releasing its claim", async () => {
+    processDue.mockResolvedValue(1);
+    const response = await jobCall("Bearer s3cret-value");
+    expect(response.status).toBe(500);
     expect(rpc.mock.calls.map(([name]) => name)).toEqual(["sb_claim_run", "sb_release_run"]);
   });
 

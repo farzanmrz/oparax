@@ -160,7 +160,7 @@ beforeEach(() => {
 
 describe("a due follow-up", () => {
   test("starts the bot's timer session with the server's ids, counts the try and waits 6 hours", async () => {
-    await processDue({});
+    expect(await processDue({})).toBe(0);
     expect(syncBotInbox).toHaveBeenCalledTimes(1);
     expect(startTimerSession).toHaveBeenCalledWith({
       userId: USER,
@@ -233,6 +233,11 @@ describe("a due follow-up that must not be written", () => {
     syncBotInbox.mockResolvedValue(false);
     await processDue({});
     expect(row.attempts).toBe(0);
+  });
+
+  test("an inbox sync that could not finish counts as a failed follow-up for the run", async () => {
+    syncBotInbox.mockResolvedValue(false);
+    expect(await processDue({})).toBe(1);
   });
 
   test("a suppressed address cancels it as a bounce", async () => {

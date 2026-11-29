@@ -48,4 +48,16 @@ describe("the mail job", () => {
     expect((await call("Bearer s3cret-value")).status).toBe(200);
     expect(db.rpc.mock.calls.map(([name]) => name)).toEqual(["sb_claim_run", "sb_release_run"]);
   });
+
+  test("a mailbox whose sync could not finish makes the run answer 500; the rest still run", async () => {
+    db.rows("bots").push(
+      { id: "b-1", user_id: "u-1", inbox_id: "inbox-1", inbox_state: "ready", deleting_at: null },
+      { id: "b-2", user_id: "u-2", inbox_id: "inbox-2", inbox_state: "ready", deleting_at: null },
+    );
+    agentmail.mockImplementation(async () => new Response("down", { status: 503 }));
+    const answer = await call("Bearer s3cret-value");
+    expect(answer.status).toBe(500);
+    expect(await answer.json()).toEqual({ ok: false, failed: 2 });
+    expect(db.rpc.mock.calls.map(([name]) => name)).toContain("sb_release_run");
+  });
 });

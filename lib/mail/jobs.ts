@@ -11,23 +11,31 @@ import type { Tables } from "@/lib/supabase/database.types";
 
 type Bot = Tables<"bots">;
 
-/** One bot's failure is reported and the others still run. */
-async function each(bots: Bot[], stage: string, work: (bot: Bot) => Promise<unknown>) {
+/** One bot's failure is reported and the others still run; the answer is how many failed. */
+async function each(
+  bots: Bot[],
+  stage: string,
+  work: (bot: Bot) => Promise<unknown>,
+): Promise<number> {
+  let failed = 0;
   for (const bot of bots) {
     try {
       await work(bot);
     } catch (error) {
+      failed += 1;
       reportServerException(error, { tags: { area: "mail", stage }, distinctId: bot.user_id });
     }
   }
+  return failed;
 }
 
 /**
  * The mail work of the job (every account) and of the open hook (one account): new replies,
  * unconfirmed sends, held drafts of trusted bots, inboxes whose creation never answered, and
- * deletions waiting for AgentMail to remove the inbox.
+ * deletions waiting for AgentMail to remove the inbox. Answers how many pieces of work failed, an
+ * inbox sync that could not finish included, so the job can show a failed run (shared.md S11).
  */
-export async function runMail(userId?: string): Promise<void> {
+export async function runMail(userId?: string): Promise<number> {
   let query = createAdminClient()
     .from("bots")
     .select("*")
@@ -47,14 +55,18 @@ export async function runMail(userId?: string): Promise<void> {
   // A bot whose inbox could not be checked delivers nothing this run: a held or unconfirmed
   // follow-up could otherwise go out after a reply that is still unread.
   const synced = new Set<string>();
-  await each(ready, "sync", async (bot) => {
+  let unsynced = 0;
+  let failed = await each(ready, "sync", async (bot) => {
     if (await syncBotInbox(bot)) synced.add(bot.id);
+    else unsynced += 1;
   });
-  await each(ready, "settle", (bot) => settleBot(bot, synced.has(bot.id)));
-  await each(creating, "creating", settleCreating);
-  await each(
+  failed += unsynced;
+  failed += await each(ready, "settle", (bot) => settleBot(bot, synced.has(bot.id)));
+  failed += await each(creating, "creating", settleCreating);
+  failed += await each(
     bots.filter((bot) => bot.deleting_at),
     "delete",
     finishDeletion,
   );
+  return failed;
 }

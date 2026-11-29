@@ -28,10 +28,13 @@ export async function GET(request: Request) {
   });
   if (error) throw new Error(`mail job: claim failed: ${error.message}`);
   if (!claimed) return NextResponse.json({ ok: true, skipped: true });
+  let failed: number;
   try {
-    await runMail();
+    failed = await runMail();
   } finally {
     await admin.rpc("sb_release_run", { p_job: JOB, p_run_id: runId });
   }
+  // Every piece of work ran; any that failed makes the run show as failed in the schedule history.
+  if (failed > 0) return NextResponse.json({ ok: false, failed }, { status: 500 });
   return NextResponse.json({ ok: true });
 }
