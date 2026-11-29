@@ -4,6 +4,7 @@ import { botOf, modeOf } from "@/lib/agent/ctx";
 import { track } from "@/lib/analytics/events";
 import { EMAIL_LIMITS } from "@/lib/limits";
 import { bodySchema, subjectSchema } from "@/lib/mail/actions";
+import { syncBotInbox } from "@/lib/mail/ingest";
 import { sendEmail } from "@/lib/mail/send";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
@@ -185,6 +186,8 @@ const writeEmail = defineTool({
       };
     } else {
       const firstEmailId = idSchema.safeParse(input.firstEmailId);
+      // A reply that arrived since the last sync cancels the follow-up before it is written.
+      if (firstEmailId.success) await syncBotInbox(bot);
       const target = firstEmailId.success
         ? await followUpTarget(bot, ctx.session.id, firstEmailId.data)
         : null;

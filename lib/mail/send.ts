@@ -239,12 +239,11 @@ export async function sendEmail(input: {
 }
 
 /** A send that never answered within `SENDING_STALE_SECONDS` becomes unconfirmed. */
-export async function expireSending(botIds: string[]): Promise<void> {
-  if (botIds.length === 0) return;
+async function expireSending(botId: string): Promise<void> {
   const { error } = await createAdminClient()
     .from("emails")
     .update({ status: "unconfirmed" })
-    .in("bot_id", botIds)
+    .eq("bot_id", botId)
     .eq("status", "sending")
     .lt("claimed_at", new Date(Date.now() - SENDING_STALE_SECONDS * 1000).toISOString());
   if (error) fail("expire", error);
@@ -304,42 +303,35 @@ function startOfUtcDay(): string {
   ).toISOString();
 }
 
-/** The mail job: every unconfirmed email of these bots, and held drafts of trusted bots. */
-export async function settleBots(bots: Bot[]): Promise<void> {
-  const ready = bots.filter(
-    (bot) => bot.inbox_state === "ready" && bot.inbox_id && !bot.deleting_at,
-  );
-  if (ready.length === 0) return;
-  const ids = ready.map((bot) => bot.id);
-  await expireSending(ids);
-  const trusted = ready.filter((bot) => bot.trust === "auto").map((bot) => bot.id);
+/** The mail job for one ready bot: its unconfirmed emails, and its held drafts when trusted. */
+export async function settleBot(bot: Bot): Promise<void> {
+  if (bot.inbox_state !== "ready" || !bot.inbox_id || bot.deleting_at) return;
+  await expireSending(bot.id);
   const admin = createAdminClient();
-  const [unconfirmed, held] = await Promise.all([
-    admin.from("emails").select("*").in("bot_id", ids).eq("status", "unconfirmed"),
-    trusted.length === 0
-      ? { data: [], error: null }
-      : admin
-          .from("emails")
-          .select("*")
-          .in("bot_id", trusted)
-          .eq("status", "draft")
-          .not("held", "is", null)
-          .neq("kind", "reply")
-          // Held today means the limit is still today's; the day has to turn first.
-          .lt("updated_at", startOfUtcDay()),
-  ]);
-  if (unconfirmed.error) fail("unconfirmed read", unconfirmed.error);
-  if (held.error) fail("held read", held.error);
-  const byId = new Map(ready.map((bot) => [bot.id, bot]));
-  for (const email of unconfirmed.data) {
-    const bot = byId.get(email.bot_id);
-    if (bot) await settleUnconfirmed(bot, email);
-  }
-  for (const email of held.data) {
+  const { data: unconfirmed, error } = await admin
+    .from("emails")
+    .select("*")
+    .eq("bot_id", bot.id)
+    .eq("status", "unconfirmed");
+  if (error) fail("unconfirmed read", error);
+  for (const email of unconfirmed) await settleUnconfirmed(bot, email);
+  // A bot on ask keeps its held drafts; the card says why they wait.
+  if (bot.trust !== "auto") return;
+  const { data: held, error: heldError } = await admin
+    .from("emails")
+    .select("id, version")
+    .eq("bot_id", bot.id)
+    .eq("status", "draft")
+    .not("held", "is", null)
+    .neq("kind", "reply")
+    // Held today means the limit is still today's; the day has to turn first.
+    .lt("updated_at", startOfUtcDay());
+  if (heldError) fail("held read", heldError);
+  for (const email of held) {
     await sendEmail({
       emailId: email.id,
-      botId: email.bot_id,
-      userId: email.user_id,
+      botId: bot.id,
+      userId: bot.user_id,
       version: email.version,
       by: "bot",
     });
