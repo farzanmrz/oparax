@@ -459,10 +459,14 @@ async function submitsToSite(field, onSite) {
 }
 
 // Types one key at a time so a timed-out fill stops between keys instead of finishing the text.
-async function typeInto(page, field, text, cancelled) {
+// Keys go to whatever holds focus, so before each one the field must still be focused in its own
+// frame, on the login's site; a page that moved the cursor gets no further key.
+async function typeInto(page, field, text, cancelled, onSite) {
   await field.evaluate((el) => { el.value = ''; el.focus(); });
   for (const key of text) {
-    if (cancelled()) return false;
+    if (cancelled() || !onSite(page.url())) return false;
+    const here = await field.evaluate((el) => (el.getRootNode().activeElement === el ? location.href : null)).catch(() => null);
+    if (!here || !onSite(here)) return false;
     await page.keyboard.type(key);
     await sleep(20);
   }
@@ -487,7 +491,7 @@ async function signIn(input, cancelled) {
     const user = await findField(page, onSite, USERNAME);
     if (!user) return 'failed';
     if (!(await submitsToSite(user, onSite)) || !onSite(page.url())) return 'wrong_site';
-    if (cancelled() || !(await typeInto(page, user, input.username, cancelled))) return 'failed';
+    if (cancelled() || !(await typeInto(page, user, input.username, cancelled, onSite))) return 'failed';
     if (cancelled()) return 'failed';
     await user.press('Enter');
     for (let i = 0; i < 20 && !password && !cancelled(); i++) {
@@ -505,12 +509,12 @@ async function signIn(input, cancelled) {
     const field = user.asElement();
     if (field) {
       if (!(await submitsToSite(field, onSite)) || !onSite(page.url())) return 'wrong_site';
-      if (cancelled() || !(await typeInto(page, field, input.username, cancelled))) return 'failed';
+      if (cancelled() || !(await typeInto(page, field, input.username, cancelled, onSite))) return 'failed';
     }
   }
   // Checked again at the moment of typing: the page may have moved since it was found.
   if (!(await submitsToSite(password, onSite)) || !onSite(page.url())) return 'wrong_site';
-  if (cancelled() || !(await typeInto(page, password, input.password, cancelled))) return 'failed';
+  if (cancelled() || !(await typeInto(page, password, input.password, cancelled, onSite))) return 'failed';
   if (cancelled()) return 'failed';
   await password.press('Enter');
   await page.waitForNetworkIdle({ idleTime: 800, timeout: 15000 }).catch(() => {});
@@ -556,8 +560,8 @@ async function fill(input, viewers) {
   }
 }
 
-// The page hooks are exported too, so tests run them in a simulated page.
-module.exports = { shot, fill, hookPopups, unhookPopups };
+// The page hooks and the typing loop are exported too, so tests run them against stand-ins.
+module.exports = { shot, fill, hookPopups, unhookPopups, typeInto };
 
 if (require.main === module) {
   let command = null;

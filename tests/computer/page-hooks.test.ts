@@ -1,27 +1,8 @@
-import { mkdtempSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createContext, Script } from "node:vm";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { DRIVER_CJS } from "@/lib/computer/runtime/driver";
+import { loadDriver } from "../fakes/driver";
 
-// The driver runs as it would in the computer (a CommonJS module with Node's own modules); its
-// page hooks then run inside a simulated page, as puppeteer would send them.
-type Hook = (hook: string, until: number) => void;
-const real = createRequire(import.meta.url);
-function loadDriver() {
-  const home = mkdtempSync(join(tmpdir(), "oparax-driver-"));
-  const module = { exports: {} as { hookPopups: Hook; unhookPopups: () => void } };
-  const require = (name: string) =>
-    name === "node:os" ? { ...real("node:os"), homedir: () => home } : real(name);
-  new Script(DRIVER_CJS).runInContext(
-    createContext({ require, module, process, Buffer, setTimeout, clearTimeout, URL, console }),
-  );
-  return module.exports;
-}
-const driver = loadDriver();
+const { driver } = loadDriver();
 
 let dom: JSDOM;
 let sent: string[];
