@@ -13,6 +13,7 @@ export const codes = {
   loginDenied: "I can't sign in without your OK, so I'll keep to the public web.",
   loginChanged: "That login changed since I asked. I'll ask again.",
   notSent: "Not sent.",
+  inboxUnchecked: "The inbox could not be checked for a reply, so this follow-up waits. Try again.",
   unconfirmed: "Delivery is not confirmed. Checking the sent mail before trying again.",
   nobodyConfirmed: "I could not confirm anyone.",
   capReached: "Today's spending limit is reached. Bots pause until tomorrow.",

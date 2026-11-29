@@ -44,8 +44,13 @@ export async function runMail(userId?: string): Promise<void> {
       !bot.deleting_at &&
       (!bot.inbox_claimed_at || Date.parse(bot.inbox_claimed_at) < staleBefore),
   );
-  await each(ready, "sync", syncBotInbox);
-  await each(ready, "settle", settleBot);
+  // A bot whose inbox could not be checked delivers nothing this run: a held or unconfirmed
+  // follow-up could otherwise go out after a reply that is still unread.
+  const synced = new Set<string>();
+  await each(ready, "sync", async (bot) => {
+    if (await syncBotInbox(bot)) synced.add(bot.id);
+  });
+  await each(ready, "settle", (bot) => settleBot(bot, synced.has(bot.id)));
   await each(creating, "creating", settleCreating);
   await each(
     bots.filter((bot) => bot.deleting_at),

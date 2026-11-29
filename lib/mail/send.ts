@@ -328,13 +328,13 @@ async function findInSentMail(bot: Bot, email: Email): Promise<Sent | "absent" |
  * same key and payload, and AgentMail answers the original message rather than sending again.
  * Outside it, only a complete listing of the sent mail with no match marks it failed.
  */
-export async function settleUnconfirmed(bot: Bot, email: Email): Promise<void> {
+export async function settleUnconfirmed(bot: Bot, email: Email, canDeliver = true): Promise<void> {
   if (email.status !== "unconfirmed" || !email.attempt || !bot.inbox_id) return;
   const claimedAt = email.claimed_at ? Date.parse(email.claimed_at) : 0;
   const inWindow = Date.now() - claimedAt < IDEMPOTENCY_WINDOW_MS;
   // A repeat delivers the email if the first call never reached AgentMail, so it is made only while
   // the email is still wanted: the address not suppressed since, no reply to a follow-up since.
-  if (inWindow && (await stillWanted(email))) {
+  if (canDeliver && inWindow && (await stillWanted(email))) {
     const answer = await deliver(bot, email);
     // 409 is a request still in flight or a changed payload; both stay unconfirmed.
     if (answer.ok || answer.kind === "definite") await record(email, answer, "bot");
@@ -359,8 +359,13 @@ function startOfUtcDay(): string {
   ).toISOString();
 }
 
-/** The mail job for one ready bot: its unconfirmed emails, and its held drafts when trusted. */
-export async function settleBot(bot: Bot): Promise<void> {
+/**
+ * The mail job for one ready bot: its unconfirmed emails, and its held drafts when trusted.
+ * `canDeliver` is false when this run could not check the inbox: a reply may be waiting unseen,
+ * so nothing is delivered; stale sends still become unconfirmed and sends found in the sent mail
+ * are still finished.
+ */
+export async function settleBot(bot: Bot, canDeliver = true): Promise<void> {
   if (bot.inbox_state !== "ready" || !bot.inbox_id || bot.deleting_at) return;
   await expireSending(bot.id);
   const admin = createAdminClient();
@@ -370,9 +375,9 @@ export async function settleBot(bot: Bot): Promise<void> {
     .eq("bot_id", bot.id)
     .eq("status", "unconfirmed");
   if (error) fail("unconfirmed read", error);
-  for (const email of unconfirmed) await settleUnconfirmed(bot, email);
+  for (const email of unconfirmed) await settleUnconfirmed(bot, email, canDeliver);
   // A bot on ask keeps its held drafts; the card says why they wait.
-  if (bot.trust !== "auto") return;
+  if (bot.trust !== "auto" || !canDeliver) return;
   const { data: held, error: heldError } = await admin
     .from("emails")
     .select("id, version")
