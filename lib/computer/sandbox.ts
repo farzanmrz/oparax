@@ -203,17 +203,32 @@ export async function reachComputer(bot: BotRef, options: ReachOptions = {}): Pr
   }
   let wasRunning = isRunning(await readRow(bot.id));
   // Claim or wait: one caller starts a sleeping computer; the others wait for its claim, then find
-  // it running. Only the holder may stop the machine or mark it failed, so a second caller's
-  // failure never shuts down or fails the computer the first one is using.
+  // it running. Only the caller that starts it may stop the machine or mark it failed, so a second
+  // caller's failure never shuts down or fails the computer the first one is using.
   let holder: string | null = null;
   if (!wasRunning) {
-    holder = await claimStart(bot.id);
+    try {
+      holder = await claimStart(bot.id);
+    } catch (error) {
+      reportServerLog(
+        "computer: start claim failed",
+        { error, scope: "computer" },
+        {
+          distinctId: bot.user_id,
+        },
+      );
+      return { ok: false, error: "computerFailed" };
+    }
     if (!holder) return { ok: false, error: "computerFailed" };
-    wasRunning = isRunning(await readRow(bot.id));
-    if (!wasRunning) await writeRow(bot, { status: "starting" });
   }
   let vm: Sandbox | null = null;
+  let starting = false;
   try {
+    if (holder) {
+      wasRunning = isRunning(await readRow(bot.id));
+      starting = !wasRunning;
+      if (starting) await writeRow(bot, { status: "starting" });
+    }
     vm = await Sandbox.getOrCreate({
       name: computerName(bot.id),
       resume: true,
@@ -294,11 +309,25 @@ export async function reachComputer(bot: BotRef, options: ReachOptions = {}): Pr
       },
     );
     // A machine this call started is shut down so a failed start stops costing; one that was
-    // already running, or that another caller has since made ready, keeps running. A failed stop
-    // still answers the start.
-    if (holder && !isRunning(await readRow(bot.id).catch(() => null))) {
-      if (!wasRunning && vm) await vm.stop().catch(() => {});
-      await writeRow(bot, { status: "failed" });
+    // already running, or that another caller has since made ready, keeps running. A reread that
+    // fails changes nothing, and a failed stop or cleanup write still answers the start.
+    if (starting) {
+      const reread = await readRow(bot.id).then(
+        (row) => ({ ok: true as const, row }),
+        () => ({ ok: false as const }),
+      );
+      if (reread.ok && !isRunning(reread.row)) {
+        if (vm) await vm.stop().catch(() => {});
+        await writeRow(bot, { status: "failed" }).catch((failure) =>
+          reportServerLog(
+            "computer: failed mark not written",
+            { error: failure, scope: "computer" },
+            {
+              distinctId: bot.user_id,
+            },
+          ),
+        );
+      }
     }
     return { ok: false, error: "computerFailed" };
   } finally {

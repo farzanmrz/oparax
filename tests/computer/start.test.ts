@@ -127,6 +127,85 @@ describe("starting the computer", () => {
   });
 });
 
+describe("a database error around the start claim", () => {
+  const released = () => db.rpc.mock.calls.filter(([name]) => name === "sb_release_run").length;
+
+  test("a failing claim call answers computerFailed and starts nothing", async () => {
+    db.on("sb_claim_run", () => ({ error: { message: "db down" } }));
+    expect(await reachComputer({ id: BOT, user_id: USER })).toEqual({
+      ok: false,
+      error: "computerFailed",
+    });
+    expect(getOrCreate).not.toHaveBeenCalled();
+  });
+
+  test("a failing reread after the claim releases it and marks nothing", async () => {
+    db.on("sb_claim_run", () => {
+      db.fail("computers", "select");
+      return true;
+    });
+    expect(await reachComputer({ id: BOT, user_id: USER })).toEqual({
+      ok: false,
+      error: "computerFailed",
+    });
+    expect(released()).toBe(1);
+    expect(getOrCreate).not.toHaveBeenCalled();
+    expect(db.rows("computers")).toEqual([]);
+  });
+
+  test("a failing starting write still releases the claim", async () => {
+    db.on("sb_claim_run", () => {
+      db.fail("computers", "upsert");
+      return true;
+    });
+    expect(await reachComputer({ id: BOT, user_id: USER })).toEqual({
+      ok: false,
+      error: "computerFailed",
+    });
+    expect(released()).toBe(1);
+    expect(getOrCreate).not.toHaveBeenCalled();
+  });
+
+  test("a failed start whose cleanup reread fails neither stops nor marks the computer", async () => {
+    // The start fails after the machine is created; the reread before cleaning up fails.
+    getOrCreate.mockImplementation(async () => {
+      db.fail("computers", "select");
+      return {
+        currentSession: () => ({ sessionId: "sess-1" }),
+        expiresAt: new Date(NOW.getTime() + 15 * 60_000),
+        domain: () => "http://vm.example",
+        stop,
+      };
+    });
+    expect(await reachComputer({ id: BOT, user_id: USER })).toEqual({
+      ok: false,
+      error: "computerFailed",
+    });
+    expect(stop).not.toHaveBeenCalled();
+    expect(db.rows("computers")[0]).toMatchObject({ status: "starting" });
+    expect(released()).toBe(1);
+  });
+
+  test("a failing cleanup write still answers computerFailed and releases the claim", async () => {
+    getOrCreate.mockImplementation(async () => {
+      // The starting write is done; the failed mark is the next upsert.
+      db.fail("computers", "upsert");
+      return {
+        currentSession: () => ({ sessionId: "sess-1" }),
+        expiresAt: new Date(NOW.getTime() + 15 * 60_000),
+        domain: () => "http://vm.example",
+        stop,
+      };
+    });
+    expect(await reachComputer({ id: BOT, user_id: USER })).toEqual({
+      ok: false,
+      error: "computerFailed",
+    });
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(released()).toBe(1);
+  });
+});
+
 /** A machine that really runs, with `minutesLeft` before it stops, whose every command succeeds. */
 function runningVm(minutesLeft: number) {
   const vm = {
