@@ -862,6 +862,35 @@ describe("a follow-up paused because an early reply could not be read", () => {
     expect(replyToMessage).toHaveBeenCalledTimes(1);
   });
 
+  test("one also held by the mail limit waits for the day to turn, then goes", async () => {
+    pausedFollowUp("auto");
+    // Held and paused at noon today: the limit was reached today.
+    Object.assign(stored(), {
+      held: "mail_cap",
+      error: "replyCheck",
+      updated_at: NOW.toISOString(),
+    });
+    getMessage.mockResolvedValue(spam);
+    replyToMessage.mockResolvedValue(sent("msg-2"));
+    await settleBot(auto);
+    expect(replyToMessage).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ status: "draft", held: "mail_cap", error: "replyCheck" });
+    vi.setSystemTime(new Date("2026-11-30T09:00:00Z"));
+    await settleBot(auto);
+    expect(replyToMessage).toHaveBeenCalledTimes(1);
+    expect(stored().status).toBe("sent");
+  });
+
+  test("one paused but not held is sent by the next run the same day", async () => {
+    pausedFollowUp("auto");
+    Object.assign(stored(), { error: "replyCheck", updated_at: NOW.toISOString() });
+    getMessage.mockResolvedValue(spam);
+    replyToMessage.mockResolvedValue(sent("msg-2"));
+    await settleBot(auto);
+    expect(replyToMessage).toHaveBeenCalledTimes(1);
+    expect(stored().status).toBe("sent");
+  });
+
   test("a bot on ask does not send it", async () => {
     pausedFollowUp("ask");
     Object.assign(stored(), { error: "replyCheck" });

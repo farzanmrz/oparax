@@ -569,14 +569,16 @@ export async function settleBot(bot: Bot, canDeliver = true): Promise<void> {
     // Held today means the limit is still today's; the day has to turn first.
     .lt("updated_at", startOfUtcDay());
   if (heldError) fail("held read", heldError);
-  // A follow-up paused because an early reply could not be read waits for no day to turn.
+  // A follow-up paused because an early reply could not be read waits for no day to turn, unless
+  // the mail limit also holds it: then the held read above takes it once the day has turned.
   const { data: paused, error: pausedError } = await admin
     .from("emails")
     .select("id, version")
     .eq("bot_id", bot.id)
     .eq("status", "draft")
     .eq("kind", "follow_up")
-    .eq("error", "replyCheck");
+    .eq("error", "replyCheck")
+    .is("held", null);
   if (pausedError) fail("paused read", pausedError);
   const waiting = new Map([...held, ...paused].map((email) => [email.id, email]));
   for (const email of waiting.values()) {
