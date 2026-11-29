@@ -11,6 +11,18 @@ import { Spinner } from "@/components/ui/spinner";
 import { PREVIEW_SECONDS } from "@/lib/limits";
 import { cn } from "@/lib/utils";
 
+/**
+ * What one answer of the preview route does to the picture: a JPEG replaces it, 204 (asleep, or a
+ * sign-in being typed) blanks it, and anything else keeps the last frame.
+ */
+export function previewAnswer(
+  status: number,
+  contentType: string | null,
+): "show" | "blank" | "keep" {
+  if (status === 204) return "blank";
+  return status === 200 && contentType === "image/jpeg" ? "show" : "keep";
+}
+
 /** The bot's computer at the top of the right column: asleep, its live screen, or failed. */
 export function ComputerPanel() {
   const { state, refresh } = useChatCards();
@@ -18,15 +30,49 @@ export function ComputerPanel() {
   const running = computer !== null && !computer.asleep;
   const failed = computer?.status === "failed";
   const botId = state.bot.id;
-  const [frame, setFrame] = useState(0);
+  // An object URL of the last frame, or null for a plain blank frame.
+  const [picture, setPicture] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
 
-  // While it runs, the preview is asked for again every PREVIEW_SECONDS.
+  // While it runs and the tab is visible, the preview is fetched every PREVIEW_SECONDS. An <img>
+  // pointed at the route would show a broken image for its 204 answers.
   useEffect(() => {
-    if (!running || !ROUTES_READY.computer) return;
-    const timer = setInterval(() => setFrame((n) => n + 1), PREVIEW_SECONDS * 1000);
-    return () => clearInterval(timer);
-  }, [running]);
+    if (!running || !ROUTES_READY.computer) {
+      setPicture(null);
+      return;
+    }
+    let current: string | null = null;
+    let stopped = false;
+    const swap = (next: string | null) => {
+      if (current) URL.revokeObjectURL(current);
+      current = next;
+      setPicture(next);
+    };
+    async function load() {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const response = await fetch(`/api/bots/${botId}/computer/preview`, { cache: "no-store" });
+        const next = previewAnswer(response.status, response.headers.get("content-type"));
+        if (stopped || next === "keep") return;
+        if (next === "blank") {
+          swap(null);
+          return;
+        }
+        const url = URL.createObjectURL(await response.blob());
+        if (stopped) URL.revokeObjectURL(url);
+        else swap(url);
+      } catch {
+        // A failed fetch keeps the last frame; the next one tries again.
+      }
+    }
+    void load();
+    const timer = setInterval(() => void load(), PREVIEW_SECONDS * 1000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      if (current) URL.revokeObjectURL(current);
+    };
+  }, [running, botId]);
 
   async function retry() {
     setOpening(true);
@@ -60,12 +106,12 @@ export function ComputerPanel() {
       </div>
       <div className="ph-no-capture relative aspect-[16/10] overflow-hidden rounded-xl border border-line bg-[radial-gradient(ellipse_at_top,var(--stage-light),transparent_70%),var(--well)] shadow-[var(--window-shadow),var(--top-light)]">
         {running && ROUTES_READY.computer ? (
-          // biome-ignore lint/performance/noImgElement: a live frame of the computer, new every few seconds.
-          <img
-            src={`/api/bots/${botId}/computer/preview?f=${frame}`}
-            alt={panel.preview}
-            className="size-full object-cover object-top"
-          />
+          picture ? (
+            // biome-ignore lint/performance/noImgElement: a live frame of the computer, new every few seconds.
+            <img src={picture} alt={panel.preview} className="size-full object-cover object-top" />
+          ) : (
+            <div role="img" aria-label={panel.preview} className="size-full" />
+          )
         ) : (
           <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center">
             <Monitor aria-hidden="true" className="size-6 text-t3" />
