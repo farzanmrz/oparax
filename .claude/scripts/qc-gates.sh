@@ -3,7 +3,7 @@
 # session ever improvises the compound command (improvised versions have
 # shipped bugs like `echo "tsc-exit:$?"` reporting head's exit, not tsc's).
 #
-# Gates (hard, exit 1 on failure): pnpm build · tsc --noEmit
+# Gates (hard, exit 1 on failure): pnpm build · tsc --noEmit · pnpm test
 # Report-only (never fails the script): residual Biome findings on the
 # range's changed files — residual lint is /lint's job, not a gate.
 #
@@ -42,6 +42,17 @@ if [ "$rc" -eq 0 ]; then
 else
   fail=1; echo "GATE tsc: FAIL (exit $rc)"
   printf '%s\n' "$out" | head -30
+fi
+
+# The whole test suite, every component's tests together, so a fix cannot quietly break something
+# built earlier (owner, November 29, 2026: "make sure nothing else breaks so write tests also").
+echo "GATE test: running..."
+out="$(pnpm test 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "GATE test: PASS"
+else
+  fail=1; echo "GATE test: FAIL (exit $rc)"
+  printf '%s\n' "$out" | grep -E "FAIL|Error|error|✗|×|expected|received|AssertionError" | head -40
 fi
 
 # Residual lint report (informational). NUL-safe file list; empty list = skip.

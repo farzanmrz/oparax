@@ -31,7 +31,6 @@ lease_spec.loader.exec_module(lease)
 BUILD_ACTIVE = {'STARTING', 'RUNNING'}
 RUNNING = {'building', 'qc', 'fixing'}
 DONE = {'merged', 'parked', 'blocked', 'failed'}
-MAX_FIX_ROUNDS = 3
 POLL_SECONDS = 20
 # A Codex proof session hung for ten minutes on September 28; every session the run starts has
 # a hard deadline. Clean work can resume from its last step commit; dirty work stays intact for inspection.
@@ -312,6 +311,9 @@ class Run:
             qc['status'] = f'not run: uncommitted changes in {checkout}'
             return self.set_status(c, 'blocked', qc['status'])
         qc['round'], qc['status'], qc['started'] = qc['round'] + 1, 'running', self.ex.time()
+        # The gates check the whole clean checkout, so the commit under check is HEAD as it is now
+        # (a tooling commit may sit above the component's last step).
+        c['head_commit'] = self.head(checkout)
         self.set_status(c, 'qc')
         self.save()
         cmd = ['bash', REPO / '.claude/scripts/qc-gates.sh', f'{c["base_commit"]}...{c["head_commit"]}']
@@ -337,20 +339,20 @@ class Run:
         qc.update(status='FAIL', summary=summary)
         self.log(unit, f'gates round {qc["round"]}: RED')
         # Owner, November 29, 2026: a red check is the build's to solve, never a stop for him. The output goes
-        # back to the builder as a fix list; only fixes that stay red after every round end as a blocker.
-        if c['fix_rounds'] >= MAX_FIX_ROUNDS:
-            return self.set_status(c, 'blocked', f'gates still red after {MAX_FIX_ROUNDS} fix rounds: {summary}')
+        # back to the builder as a fix list, round after round, until the checks pass ("just make it keep
+        # fixing until done"); the test gate is what keeps a fix from breaking something built earlier.
         fix_list = REPO / f'.feature/fixes-{self.issue}-{c["id"]}.md'
         previous = re.search(r'^Round:\s*(\d+)', fix_list.read_text() if fix_list.is_file() else '', re.M)
         excerpt = '\n'.join('  ' + l for l in (fails or text.splitlines())[:40])
         fix_list.write_text(
             f'# Fix list for issue {self.issue}\n\nRound: {int(previous[1]) + 1 if previous else 1}\n\nStatus: pending\n\n'
             '## Fix 1\n- file: (see the output below)\n- line: (see the output below)\n'
-            '- fix: Make `pnpm build` and `pnpm exec tsc --noEmit` both pass in this checkout. Find the cause of '
-            'each error below and correct it in the code this component owns, changing nothing else. An error '
-            'that comes from a stale generated file under `.next/` is solved by deleting that generated folder, '
-            'not by editing code.\n'
-            '- owner: The automatic build and type check failed after this component was built; this makes them pass.\n\n'
+            '- fix: Make `pnpm build`, `pnpm exec tsc --noEmit` and `pnpm test` all pass in this checkout. Find the '
+            'cause of each error below and correct it. A failing test of an earlier component means this work '
+            'broke that behavior: repair the code, and change the test only when the approved plan changed what '
+            'it checks. Never delete, skip or weaken a test to get green. An error that comes from a stale '
+            'generated file under `.next/` is solved by deleting that generated folder, not by editing code.\n'
+            '- owner: The automatic build, type check or tests failed after this component was built; this makes them pass.\n\n'
             f'Check output:\n\n{excerpt}\n')
         if stop:
             return self.set_status(c, 'needs-fix')
@@ -386,8 +388,6 @@ class Run:
         self.set_status(c or self.state['integration'], 'blocked', f'QC said STOP: {result.get("summary")}')
 
     def launch_fixes(self, c):
-        if c['fix_rounds'] >= MAX_FIX_ROUNDS:
-            return self.set_status(c, 'blocked', f'still has fixes after {MAX_FIX_ROUNDS} fix rounds')
         c['fix_rounds'] += 1
         c['round_base_commit'] = None
         self.launch_build(c, fixes=True)

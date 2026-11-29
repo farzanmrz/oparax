@@ -32,7 +32,7 @@ Host conversation only; subagents and review lanes skip this section. The owner 
 
 ## Flow and Git
 
-- Every build runs on Opus High (owner, November 29, 2026). A failed build or type check goes back to the builder to fix; it is not a stop for him. Ship follows his acceptance walk.
+- Every build runs on Opus High (owner, November 29, 2026). A failed build, type check or test goes back to the builder to fix, round after round with no limit; it is not a stop for him. Builds write tests (`pnpm test`). Ship follows his acceptance walk.
 - Dirty `.claude/` or `.codex/` never blocks: commit and push it as `meta:` on the current branch. Meta and docs normally target beta.
 - Ship never pushes main. Preserve beta and main unless he directs otherwise, and preserve dirty work, unique commits, archives and discovery evidence.
 - Stages do not run or attach to product servers; engineering.md has the bounded exceptions.

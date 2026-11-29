@@ -7,7 +7,7 @@ description: >-
   screenshots changed screens, launches five CLI review lanes on the diff and the
   screenshots, reviews the diff itself, folds every finding into one fix list, writes
   the result file the run reads, and hands the list straight back to the builder on
-  Astra High. Not for building or fixing; that is /build or $build.
+  Opus High. Not for building or fixing; that is /build or $build.
 argument-hint: "<issue #> --component <id> | --integration"
 allowed-tools: Bash(git *) Bash(gh *) Bash(bash *) Bash(python3 *) Bash(find *) Bash(mkdir *) Bash(mktemp *) Monitor Agent Write Read Edit Grep Glob
 model: inherit
@@ -16,7 +16,7 @@ disable-model-invocation: true
 
 # QC: review one component or the whole branch, hand the fix list to the builder
 
-The run starts this headless (`claude -p "/qc <N> --integration" --model claude-sonnet-5-5 --effort medium`) and reads one file back; the owner may also type it. One session, nobody to ask. This skill never builds, never applies findings and never walks journeys. With fixes it writes the list and the result file and hands the list to the builder (owner, September 6: the invocation is the standing approval); with none it records an independent PASS tied to the reviewed commit, because only a QC pass proves a commit, never a fix build's report (owner, September 28). Fix builds always run on Astra High (owner, September 24).
+The run starts this headless (`claude -p "/qc <N> --integration" --model claude-sonnet-5-5 --effort medium`) and reads one file back; the owner may also type it. One session, nobody to ask. This skill never builds, never applies findings and never walks journeys. With fixes it writes the list and the result file and hands the list to the builder (owner, September 6: the invocation is the standing approval); with none it records an independent PASS tied to the reviewed commit, because only a QC pass proves a commit, never a fix build's report (owner, September 28). Fix builds always run on Opus High (owner, September 24).
 
 ## Working style
 
@@ -65,6 +65,7 @@ git -C <checkout> diff <range> -- . ':(exclude).claude' ':(exclude).codex' ':(ex
 Process paths are excluded on purpose and are never fix material.
 
 1. **Coverage.** Read the diff (`--stat`, then in full) against `## 1. Files and contracts` and `## 2. Build steps` as amended. Journeys name capabilities to check in source, never to execute; part 4 is the owner's, never graded. Another component's unbuilt code is out of scope; integration judges the seams. Redo any reference-init diff step the same bounded way; an uncovered option is a finding. A missing or half-built step is a STOP naming it: no gates, no fix list.
+1a. **Tests.** A component's stated contracts with no test under `tests/` (a limit, a state change, an ownership check, a refusal) are a finding: the fix names the behaviors to cover, and the builder writes the tests. A deleted, skipped or weakened test is a finding too.
 2. **Gates.** `(cd <checkout> && bash .claude/scripts/qc-gates.sh <range>)` with a 600000 ms timeout. GREEN: continue. RED, standalone: never edit product files; turn mechanical compiler errors into the pending fix list, write a FIXES result at this HEAD and go to step 9 without lanes; a failure needing a behavior decision is a STOP with its lines. RED, supervised: only bounded mechanical corrections (a type, an import, a missing await; no behavior change, no new file) under the inherited lease, committed as `gates: <one line> (#<N>)` once GREEN; anything else is a STOP.
 
 Capture the reviewed SHA now. Never start a dev server, touch env files or open a browser, except step 4. The owner's own words in chat override this at once (AGENTS.md).
@@ -127,7 +128,7 @@ No code terms, raw findings, paths or counts. **What got built** (one or two lin
 
 ## 9. Hand the fixes to the builder, then stop
 
-Supervised: write the result and STOP; the run launches the fix build in this checkout, reruns gates and QC, within three fix rounds. Standalone: name Astra High in one line and launch it on this checkout, then STOP:
+Supervised: write the result and STOP; the run launches the fix build in this checkout, reruns gates and QC, round after round until it passes; there is no limit on fix rounds (owner, November 29, 2026). Standalone: name Opus High in one line and launch it on this checkout, then STOP:
 
 ```bash
 python3 .claude/scripts/build-launch.py launch --issue <N> --component <mode> --plan <absolute path: the slice, or .feature/plan-<N>.md for integration>

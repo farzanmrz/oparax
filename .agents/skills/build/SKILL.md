@@ -44,8 +44,9 @@ Decide anything that only changes how it is built (table shapes, libraries, name
 1. Do the step in the files it names. Invoke exactly the skills it names by `$name` and no others. A step telling you to run a journey, gates, a server, env or dashboard operations, or to ask the owner, is a planning defect: skip it and report it.
 2. Design: read `.claude/skills/feature/references/design-tooling.md` and implement the plan's selected blocks and accepted renders. `shadcn` and legacy `vercel:shadcn` mean the official global `$shadcn`. Never change DESIGN.md or theme tokens incidentally; add a missing registry component only when the plan requires it, after inspecting it.
 3. Migrations only with an explicit `migrations: yes` on this round's scope (or its approved base slice when the round inherits it); an explicit `migrations: no` wins, and a component table never grants it. Supabase MCP only: `apply_migration` with the slug, mirror the SQL to `supabase/migrations/<utc-timestamp>_<slug>.sql` with a `-- Applied via the Supabase MCP server` header, regenerate `lib/supabase/database.types.ts`. Never ask about timing or preview branches.
-4. Format what you touched: `pnpm exec biome check --write <files>`.
-5. Commit the step alone, with trailers (`--trailer`, never a second `-m`, because git reads trailers only from the final block):
+4. Tests (owner, November 29, 2026: "make sure nothing else breaks so write tests also"). Every step that adds or changes behavior adds or updates tests for it under `tests/<component>/*.test.ts` (Vitest; `tests/setup.test.ts` shows the import style, and `vitest.config.ts` resolves `@/` and stubs `server-only`). Test the rules a user would notice if they broke: a limit, a state change, an ownership check, a refusal, what a function returns for a bad input. A test needs no network, database, browser or server: pass a fake for the database client or the outside service, and export a pure function from the file when the logic is otherwise trapped inside a route. A step that only arranges a screen needs no test. Never delete, skip or weaken an existing test to get green; change one only when the approved plan changed what it checks, and say so in the report.
+5. Format what you touched: `pnpm exec biome check --write <files>`.
+6. Commit the step alone, with trailers (`--trailer`, never a second `-m`, because git reads trailers only from the final block):
 
 ```bash
 git add -A && git commit -m "feat: step k of M, <component> (#N)" --trailer "Step: k/M" --trailer "Component: <component>" --trailer "Round: build"
@@ -59,14 +60,14 @@ While building:
 - **Write it simple:** reuse an existing helper, no single-caller abstraction, delete what the change makes dead.
 - **Reference-init diff steps:** read the vendor skill's reference init and our init call, add every option it sets that ours lacks unless the step records why not, and report the option names.
 - **Packages:** `.d.ts`, shipped docs and `tsc` only, never `dist/*.js` or minified output. A named build-time check is done exactly as written and its outcome reported.
-- **No servers, browsers or gates:** never `pnpm dev`, `pnpm start`, `pnpm build`, lint or typecheck (FIX mode's one `tsc` excepted); never edit `.env*` or run `vercel` or dashboard operations.
+- **No servers, browsers or gates:** never `pnpm dev`, `pnpm start`, `pnpm build`, lint or typecheck (FIX mode's one `tsc` excepted); `pnpm test` is the exception you must run: before the last commit of a round the whole suite passes, earlier components' tests included; never edit `.env*` or run `vercel` or dashboard operations.
 - **Git:** commit only. No push, switch, merge, reset, rebase or branch delete; the supervisor owns the push.
 
 ## 5. Finish the round and report
 
 - **BUILD:** stop after step M's commit.
 - **AMEND:** after the last commit set the amendment's `Status:` to `applied`, then stop.
-- **FIX:** after the last item run `pnpm exec tsc --noEmit` once; fix only mechanical errors (a type, an import, a missing await) as `fix: tsc after round R (#N)` with no Step trailer; set the fix list's `Status:` to `applied`. Post no QC or PASS marker: only an independent QC PASS on the exact commit proves the branch.
+- **FIX:** after the last item run `pnpm exec tsc --noEmit` and `pnpm test` once each; fix only mechanical errors (a type, an import, a missing await) as `fix: tsc after round R (#N)` with no Step trailer; set the fix list's `Status:` to `applied`. Post no QC or PASS marker: only an independent QC PASS on the exact commit proves the branch.
 
 The final message is the report the launcher and the owner read. Plain words: what was built or fixed for a user (not which files), migrations applied by name (they live in Supabase; a git revert does not undo them), every choice you made in one line each (`step k: <choice> because <why>`), skipped instructions, any reference-init list, and the next command (`/qc <N>` or `$qc <N>` for a standalone build; a supervised run continues by itself). Questions you could not settle go here, never into a separate file, each on its own line starting exactly:
 
