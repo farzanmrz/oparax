@@ -107,10 +107,12 @@ export function EmailCard({ emailId }: { readonly emailId: string }) {
           <FieldGroup className="gap-3">
             <Field>
               <FieldLabel htmlFor={`subject-${emailId}`}>{chat.subject}</FieldLabel>
+              {/* A reply or follow-up goes out under its thread's subject, so it is not editable. */}
               <Input
                 id={`subject-${emailId}`}
                 value={editing.subject}
                 maxLength={EMAIL_LIMITS.subject}
+                readOnly={email.kind !== "first"}
                 onChange={(event) => setEditing({ ...editing, subject: event.target.value })}
               />
             </Field>

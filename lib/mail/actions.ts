@@ -18,7 +18,9 @@ export const editSchema = z
 
 const idSchema = z.uuid();
 type Params = { params: Promise<{ botId: string; emailId: string }> };
-type OwnedEmail = OwnedBot & { email: { id: string; kind: string; person_id: string } };
+type OwnedEmail = OwnedBot & {
+  email: { id: string; kind: string; person_id: string; in_reply_to: string | null };
+};
 
 /** The caller's live bot and one of its emails, or the answer to return as it is. */
 export async function routeEmail({ params }: Params): Promise<OwnedEmail | NextResponse> {
@@ -29,7 +31,7 @@ export async function routeEmail({ params }: Params): Promise<OwnedEmail | NextR
   if (owned.bot.deleting_at || !idSchema.safeParse(emailId).success) return missing;
   const { data, error } = await owned.supabase
     .from("emails")
-    .select("id, kind, person_id")
+    .select("id, kind, person_id, in_reply_to")
     .eq("id", emailId)
     .eq("bot_id", owned.bot.id)
     .maybeSingle();
@@ -42,14 +44,18 @@ export async function readBody<T>(request: Request, schema: z.ZodType<T>): Promi
   return parsed.success ? parsed.data : null;
 }
 
-/** Edit: a draft only, at the version the card showed; the version moves on. */
+/**
+ * Edit: a draft only, at the version the card showed; the version moves on. An email in a thread
+ * keeps its stored subject, the one AgentMail's reply call delivers it under.
+ */
 export async function editEmail(
   owned: OwnedEmail,
   input: z.infer<typeof editSchema>,
 ): Promise<boolean> {
+  const subject = owned.email.in_reply_to ? {} : { subject: input.subject };
   const { data, error } = await createAdminClient()
     .from("emails")
-    .update({ subject: input.subject, body: input.body, version: input.version + 1 })
+    .update({ ...subject, body: input.body, version: input.version + 1 })
     .eq("id", owned.email.id)
     .eq("bot_id", owned.bot.id)
     .eq("status", "draft")

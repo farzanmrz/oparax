@@ -17,7 +17,7 @@ vi.mock("@/lib/mail/agentmail", () => ({
   updateDisplayName: (...a: unknown[]) => updateDisplayName(...a),
 }));
 
-const { sendEmail, settleBot, settleUnconfirmed } = await import("@/lib/mail/send");
+const { sendEmail, settleBot, settleUnconfirmed, threadSubject } = await import("@/lib/mail/send");
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const BOT = "33333333-3333-4333-8333-333333333333";
@@ -536,5 +536,18 @@ describe("the bot sending on its own", () => {
     setup({ bot: bot({ trust: "auto" }) });
     sendMessage.mockResolvedValue(sent());
     expect(await sendEmail({ ...input, by: "bot" })).toEqual({ ok: true });
+  });
+});
+
+describe("the subject of a threaded email", () => {
+  test("one Re: in front of the parent's subject, held to the limit", () => {
+    expect(threadSubject("Faster shipping")).toBe("Re: Faster shipping");
+    expect(threadSubject("re: RE:Faster shipping")).toBe("Re: Faster shipping");
+    expect(threadSubject("x".repeat(400))?.length).toBe(180);
+  });
+
+  test("a parent with no subject gives none, so the written one is kept", () => {
+    expect(threadSubject(null)).toBeNull();
+    expect(threadSubject("  Re:  ")).toBeNull();
   });
 });

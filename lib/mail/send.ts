@@ -46,6 +46,19 @@ export const bodySchema = z
   .transform((value) => value.replace(/\r\n?/g, "\n").trim())
   .pipe(z.string().min(1).max(EMAIL_LIMITS.body));
 
+/**
+ * The subject a reply or follow-up is delivered under. AgentMail's reply call takes no subject and
+ * uses the thread's, so the stored one is that subject with one "Re: ", held to the limit. Null
+ * when the parent has no subject, and the written one is kept.
+ */
+export function threadSubject(parent: string | null | undefined): string | null {
+  const base = (parent ?? "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/^(\s*re\s*:\s*)+/i, "")
+    .trim();
+  return base ? `Re: ${base}`.slice(0, EMAIL_LIMITS.subject).trim() : null;
+}
+
 /** The header that finds a send again in the sent mail; invisible to the reader. */
 const ATTEMPT_HEADER = "X-Oparax-Attempt";
 /**

@@ -4,7 +4,7 @@ import { botOf, modeOf } from "@/lib/agent/ctx";
 import { track } from "@/lib/analytics/events";
 import { EMAIL_LIMITS } from "@/lib/limits";
 import { syncBotInbox } from "@/lib/mail/ingest";
-import { bodySchema, sendEmail, subjectSchema } from "@/lib/mail/send";
+import { bodySchema, sendEmail, subjectSchema, threadSubject } from "@/lib/mail/send";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
 
@@ -57,7 +57,7 @@ async function recipient(
 async function inbound(bot: Bot, ref: string) {
   const { data, error } = await createAdminClient()
     .from("inbound_messages")
-    .select("id, person_id, thread_id, kind")
+    .select("id, person_id, thread_id, kind, subject")
     .eq("ref", ref)
     .eq("bot_id", bot.id)
     .eq("user_id", bot.user_id)
@@ -87,7 +87,7 @@ async function followUpTarget(bot: Bot, sessionId: string, firstEmailId: string)
   if (!row || row.email_id !== firstEmailId) return null;
   const { data: first, error: firstError } = await admin
     .from("emails")
-    .select("provider_message_id, thread_id")
+    .select("provider_message_id, thread_id, subject")
     .eq("id", firstEmailId)
     .eq("bot_id", bot.id)
     .eq("kind", "first")
@@ -203,7 +203,7 @@ const writeEmail = defineTool({
         personId: parent.person_id,
         kind: "reply",
         origin: "turn",
-        subject: subject.data,
+        subject: threadSubject(parent.subject) ?? subject.data,
         body: body.data,
         inReplyTo: parent.id,
         threadId: parent.thread_id,
@@ -229,7 +229,7 @@ const writeEmail = defineTool({
         personId: target.row.person_id,
         kind: "follow_up",
         origin: "timer",
-        subject: subject.data,
+        subject: threadSubject(target.first.subject) ?? subject.data,
         body: body.data,
         inReplyTo: target.first.provider_message_id,
         threadId: target.first.thread_id,

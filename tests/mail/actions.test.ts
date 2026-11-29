@@ -62,12 +62,12 @@ function setup(email: Row = {}) {
   });
 }
 
-function owned(kind = "first") {
+function owned(kind = "first", inReplyTo: string | null = null) {
   return {
     user: { id: USER },
     supabase: {},
     bot: db.find("bots", BOT),
-    email: { id: EMAIL, kind, person_id: PERSON },
+    email: { id: EMAIL, kind, person_id: PERSON, in_reply_to: inReplyTo },
   } as never;
 }
 
@@ -96,6 +96,13 @@ describe("edit", () => {
     setup();
     expect(await editEmail(owned(), { version: 2, subject: "New", body: "x" })).toBe(false);
     expect(stored()).toMatchObject({ subject: "Old", version: 3 });
+  });
+
+  test("a reply keeps its thread's subject; only the body changes", async () => {
+    setup({ kind: "reply", subject: "Re: Pricing" });
+    const edit = { version: 3, subject: "Something else", body: "New body" };
+    expect(await editEmail(owned("reply", "<their@acme.com>"), edit)).toBe(true);
+    expect(stored()).toMatchObject({ subject: "Re: Pricing", body: "New body", version: 4 });
   });
 
   test("a sent email cannot be edited", async () => {

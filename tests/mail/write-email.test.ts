@@ -263,6 +263,27 @@ describe("trust", () => {
   });
 });
 
+describe("the subject of an email in a thread", () => {
+  test("a reply takes the subject of the message it answers, with one Re:", async () => {
+    setup("ask");
+    reply();
+    Object.assign(db.rows("inbound_messages")[0], { subject: "RE: Pricing question" });
+    await write("bot", { kind: "reply", replyRef: REPLY_REF, subject: "Thanks!", body: "Hi" });
+    expect(newEmails()[0].subject).toBe("Re: Pricing question");
+  });
+
+  test("a follow-up takes the first email's subject", async () => {
+    setup("ask");
+    await write("timer", {
+      kind: "follow_up",
+      firstEmailId: FIRST,
+      subject: "Another subject",
+      body: "Any thoughts?",
+    });
+    expect(newEmails()[0].subject).toBe("Re: Hello");
+  });
+});
+
 describe("a timer session", () => {
   const followUp = {
     kind: "follow_up",
