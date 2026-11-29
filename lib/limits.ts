@@ -49,6 +49,11 @@ export const ANSWERED_REPLY_CHARS = 300;
  * API answers at most 1000 rows; drafts, failed and unconfirmed emails always load beside these).
  */
 export const STATE_ROWS = 300;
+/**
+ * Assistant's default: the most ids one read asks for by name, so a long list of people is read in
+ * several requests and no request grows past what an address can carry.
+ */
+export const IDS_PER_READ = 100;
 /** Assistant's default: after this a `creating` inbox is looked up, not re-created. */
 export const INBOX_STALE_SECONDS = 120;
 /** Assistant's default. */

@@ -4,6 +4,7 @@ import { runtimeKey } from "@/lib/agent/ticket";
 import {
   FIRST_EMAIL_OUT,
   newestAndWaiting,
+  readByIds,
   WAITING_EMAILS,
   WAITING_FOLLOW_UPS,
   WAITING_PEOPLE,
@@ -248,25 +249,25 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
     if (result.error) fail(what, result.error);
   }
 
-  // The people the waiting rows name load too, so no waiting card is left without its person.
+  // The people the waiting rows and the loaded messages name load too, so no card is left without
+  // its person, a message already seen included.
   const loaded = new Set([...(people.data ?? []), ...(waitingPeople.data ?? [])].map((p) => p.id));
   const named = [
     ...new Set(
-      [...(openEmails.data ?? []), ...(waitingFollowUps.data ?? []), ...(unseenReplies.data ?? [])]
+      [
+        ...(openEmails.data ?? []),
+        ...(waitingFollowUps.data ?? []),
+        ...(replies.data ?? []),
+        ...(unseenReplies.data ?? []),
+      ]
         .map((row) => row.person_id)
         .filter((id): id is string => id !== null && !loaded.has(id)),
     ),
   ];
-  let namedPeople: typeof people.data = [];
-  if (named.length > 0) {
-    const { data, error } = await supabase
-      .from("people")
-      .select(PERSON_COLUMNS)
-      .eq("bot_id", bot.id)
-      .in("id", named);
-    if (error) fail("named people", error);
-    namedPeople = data;
-  }
+  const { data: namedPeople, error: namedError } = await readByIds(named, (batch) =>
+    supabase.from("people").select(PERSON_COLUMNS).eq("bot_id", bot.id).in("id", batch),
+  );
+  if (namedError) fail("named people", namedError);
 
   // The earlier conversation shows from the database only until this runtime's session has taken
   // its first message; after that Eve's own stream carries it as imported history.

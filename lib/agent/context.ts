@@ -3,6 +3,7 @@ import "server-only";
 import {
   FIRST_EMAIL_OUT,
   newestAndWaiting,
+  readByIds,
   WAITING_EMAILS,
   WAITING_FOLLOW_UPS,
   WAITING_PEOPLE,
@@ -287,26 +288,25 @@ export async function recordsContext(userId: string, botId: string): Promise<str
   if (replies.error) fail("replies", replies.error);
   if (followUps.error) fail("follow-ups", followUps.error);
 
-  // The people the waiting emails and follow-ups name load too.
+  // The people the waiting emails, follow-ups and loaded replies name load too, so a reply from an
+  // older contact keeps its person.
   const loaded = new Set([...people.data, ...waitingPeople.data].map((person) => person.id));
   const named = [
     ...new Set(
-      [...waitingEmails.data, ...followUps.data]
+      [...waitingEmails.data, ...followUps.data, ...replies.data]
         .map((row) => row.person_id)
-        .filter((id) => !loaded.has(id)),
+        .filter((id): id is string => id !== null && !loaded.has(id)),
     ),
   ];
-  let namedPeople: typeof people.data = [];
-  if (named.length > 0) {
-    const { data, error } = await admin
+  const { data: namedPeople, error: namedError } = await readByIds(named, (batch) =>
+    admin
       .from("people")
       .select(PERSON_COLUMNS)
       .eq("bot_id", botId)
       .eq("user_id", userId)
-      .in("id", named);
-    if (error) fail("named people", error);
-    namedPeople = data;
-  }
+      .in("id", batch),
+  );
+  if (namedError) fail("named people", namedError);
   const allPeople = newestAndWaiting(
     [people.data, waitingPeople.data, namedPeople],
     (person) => person.id,

@@ -7,7 +7,8 @@ vi.mock("@/lib/agent/ticket", () => ({ runtimeKey: () => "local" }));
 vi.mock("@/lib/usage/ledger", () => ({ overCap: async () => false }));
 
 const { readBotState } = await import("@/lib/bots/state");
-const { STATE_ROWS } = await import("@/lib/limits");
+const { readByIds } = await import("@/lib/bots/rows");
+const { IDS_PER_READ, STATE_ROWS } = await import("@/lib/limits");
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const BOT = "33333333-3333-4333-8333-333333333333";
@@ -160,5 +161,68 @@ describe("a long-used bot's people, follow-ups and messages", () => {
     expect(followUps[0]).toBe("f-4");
     expect(followUps).toHaveLength(STATE_ROWS + 1);
     expect(state.replies.map((row) => row.ref)).toEqual(["b-5"]);
+  });
+});
+
+describe("a reply card already marked seen", () => {
+  test("keeps its person when the person is older than the newest rows", async () => {
+    for (const table of ["people", "emails", "follow_ups", "inbound_messages"]) {
+      db.rows(table).length = 0;
+    }
+    for (let minute = 1; minute <= STATE_ROWS + 50; minute++) {
+      db.rows("people").push({
+        id: `p-${minute}`,
+        bot_id: BOT,
+        user_id: USER,
+        name: `Person ${minute}`,
+        role: "CEO",
+        company: "Acme",
+        evidence: [],
+        status: "saved",
+        email_state: "found",
+        lookup_state: "none",
+        created_at: at(minute),
+      });
+      db.rows("emails").push(email(minute, { person_id: `p-${minute}` }));
+    }
+    db.rows("inbound_messages").push({
+      ref: "r-late",
+      bot_id: BOT,
+      user_id: USER,
+      person_id: "p-1",
+      from_address: "jane@acme.com",
+      subject: "Re: Hi",
+      text: "Yes",
+      kind: "reply",
+      received_at: at(10_000),
+      seen_at: at(10_001),
+    });
+    const state = await readBotState({
+      user: { id: USER },
+      supabase: db.client,
+      bot: { id: BOT, user_id: USER, open_interactions: [] },
+    } as never);
+    expect(state.replies.map((row) => row.ref)).toEqual(["r-late"]);
+    expect(state.people.map((row) => row.id)).toContain("p-1");
+  });
+});
+
+describe("reading people by id", () => {
+  test("a long list is read in requests of a bounded size, and every row comes back", async () => {
+    const ids = Array.from({ length: IDS_PER_READ * 2 + 5 }, (_, index) => `id-${index}`);
+    const sizes: number[] = [];
+    const { data, error } = await readByIds(ids, async (batch) => {
+      sizes.push(batch.length);
+      return { data: batch.map((id) => ({ id })), error: null };
+    });
+    expect(sizes).toEqual([IDS_PER_READ, IDS_PER_READ, 5]);
+    expect(data.map((row) => row.id)).toEqual(ids);
+    expect(error).toBeNull();
+  });
+
+  test("no ids makes no request", async () => {
+    const read = vi.fn();
+    expect(await readByIds([], read)).toEqual({ data: [], error: null });
+    expect(read).not.toHaveBeenCalled();
   });
 });

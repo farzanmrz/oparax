@@ -1,3 +1,24 @@
+import { IDS_PER_READ } from "@/lib/limits";
+
+/**
+ * The rows named by `ids`, read in requests of at most `IDS_PER_READ` ids each; the first error
+ * any request answers is returned.
+ */
+export async function readByIds<T>(
+  ids: string[],
+  read: (batch: string[]) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<{ data: T[]; error: { message: string } | null }> {
+  const batches: string[][] = [];
+  for (let start = 0; start < ids.length; start += IDS_PER_READ) {
+    batches.push(ids.slice(start, start + IDS_PER_READ));
+  }
+  const results = await Promise.all(batches.map(read));
+  return {
+    data: results.flatMap((result) => result.data ?? []),
+    error: results.find((result) => result.error)?.error ?? null,
+  };
+}
+
 // A long-used bot has more rows than one read returns. Each list is read newest first with a limit
 // from lib/limits.ts, beside the rows still waiting on someone whatever their age; this joins
 // them, each row once, back into oldest first.

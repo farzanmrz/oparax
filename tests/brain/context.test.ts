@@ -291,4 +291,64 @@ describe("what a long-used bot knows of its records", () => {
     expect(text).not.toContain('id="e-5"');
     expect(text.indexOf('<person id="p-1"')).toBeLessThan(text.indexOf(`<person id="p-${count}"`));
   });
+
+  test("a new reply from an older contact whose follow-up was cancelled keeps its person", async () => {
+    const { STATE_ROWS } = await import("@/lib/limits");
+    const at = (minute: number) => new Date(Date.UTC(2026, 9, 1) + minute * 60_000).toISOString();
+    db.rows("people").length = 0;
+    db.rows("inbound_messages").length = 0;
+    // Everyone was emailed; p-1 is the oldest, outside the newest rows, and nothing of theirs waits.
+    for (let minute = 1; minute <= STATE_ROWS + 50; minute++) {
+      db.rows("people").push({
+        id: `p-${minute}`,
+        bot_id: BOT,
+        user_id: USER,
+        name: `Person ${minute}`,
+        role: "CEO",
+        company: "Acme",
+        status: "saved",
+        email_state: "found",
+        lookup_state: "none",
+        created_at: at(minute),
+      });
+      db.rows("emails").push({
+        id: `e-${minute}`,
+        bot_id: BOT,
+        user_id: USER,
+        person_id: `p-${minute}`,
+        kind: "first",
+        status: "sent",
+        held: null,
+        to_address: "x@acme.com",
+        subject: `Hi ${minute}`,
+        sent_at: at(minute),
+        created_at: at(minute),
+        in_reply_to: null,
+      });
+    }
+    db.rows("follow_ups").push({
+      id: "f-1",
+      bot_id: BOT,
+      user_id: USER,
+      person_id: "p-1",
+      email_id: "e-1",
+      due_at: at(9000),
+      status: "cancelled",
+    });
+    db.rows("inbound_messages").push({
+      id: `${BOT}:<late@acme.com>`,
+      ref: "r-late",
+      bot_id: BOT,
+      user_id: USER,
+      person_id: "p-1",
+      from_address: "x@acme.com",
+      kind: "reply",
+      received_at: at(10_000),
+      text: "Yes, let's talk next week.",
+    });
+    const text = await recordsContext(USER, BOT);
+    expect(text).toContain('<person id="p-1"');
+    expect(text).toContain('ref="r-late"');
+    expect(text).toContain("talk next week.");
+  });
 });
