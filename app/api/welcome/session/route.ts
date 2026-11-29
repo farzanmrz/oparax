@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { ensureSession, sessionTicket } from "@/lib/agent/session";
+import { checkBot } from "@/lib/guards/bot";
 import { reportServerException } from "@/lib/observability/posthog-server";
 import { routeUser } from "@/lib/owner";
 
 /** The business memory conversation's Eve session in this runtime, and its bearer. */
-export async function POST() {
+export async function POST(request: Request) {
+  const verdict = await checkBot(request);
+  if (verdict.isBot) return NextResponse.json({ ok: false, error: "invalid" }, { status: 403 });
   const owner = await routeUser();
   if (owner instanceof NextResponse) return owner;
   try {
