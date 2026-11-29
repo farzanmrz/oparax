@@ -397,4 +397,23 @@ describe("one email sent to two of the owner's bots", () => {
     expect(await syncBotInbox(db.find("bots", OTHER) as never)).toBe(true);
     expect(getMessage).not.toHaveBeenCalled();
   });
+
+  test("after the first bot is deleted, a redelivery to the second is a repeat, not a second copy", async () => {
+    db.rows("bots").push({
+      id: OTHER,
+      user_id: USER,
+      inbox_id: "inbox-2",
+      email_address: "closer@agentmail.to",
+    });
+    await ingestMessage(message());
+    await ingestMessage(message({ inbox_id: "inbox-2" }));
+    // The first bot is deleted, and its stored messages with it.
+    const rows = stored();
+    rows.splice(
+      rows.findIndex((row) => row.bot_id === BOT),
+      1,
+    );
+    await ingestMessage(message({ inbox_id: "inbox-2" }));
+    expect(stored().map((row) => [row.bot_id, row.id])).toEqual([[OTHER, `${OTHER}:in-1`]]);
+  });
 });

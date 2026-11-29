@@ -156,15 +156,21 @@ export function providerId(botId: string, storedId: string): string {
   return storedId.startsWith(`${botId}:`) ? storedId.slice(botId.length + 1) : storedId;
 }
 
-/** The id this bot stores a provider message under: its own id unless another bot holds it. */
+/**
+ * The id this bot stores a provider message under: its own id unless another bot holds it. A row
+ * this bot already keeps under its prefixed id comes first, so a redelivery after the other bot
+ * was deleted (and its row with it) is a repeat, not a second copy.
+ */
 async function storedIdFor(bot: Bot, id: string): Promise<string> {
+  const prefixed = `${bot.id}:${id}`;
   const { data, error } = await createAdminClient()
     .from("inbound_messages")
-    .select("bot_id")
-    .eq("id", id)
-    .maybeSingle();
+    .select("id, bot_id")
+    .in("id", [id, prefixed]);
   if (error) fail("id owner read", error);
-  return data && data.bot_id !== bot.id ? `${bot.id}:${id}` : id;
+  if (data.some((row) => row.id === prefixed && row.bot_id === bot.id)) return prefixed;
+  const raw = data.find((row) => row.id === id);
+  return raw && raw.bot_id !== bot.id ? prefixed : id;
 }
 
 async function store(
