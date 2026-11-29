@@ -198,6 +198,32 @@ describe("received mail", () => {
 });
 
 describe("bounce event", () => {
+  const early = {
+    inbox_id: "inbox-1",
+    message_id: "<not-stored-yet@agentmail.to>",
+    thread_id: null,
+    timestamp: "2026-11-29T10:00:00Z",
+    recipients: [{ address: "Bob@Acme.com" }],
+  };
+
+  test("a bounce before its send was confirmed fails, so it is delivered again", async () => {
+    db.rows("emails").push({
+      id: "e-2",
+      bot_id: BOT,
+      person_id: JANE,
+      status: "unconfirmed",
+      provider_message_id: null,
+      to_address: "bob@acme.com",
+    });
+    await expect(ingestBounce(early)).rejects.toThrow();
+    expect(stored()).toEqual([]);
+  });
+
+  test("a bounce matching no email and no send in doubt is acknowledged as today", async () => {
+    await expect(ingestBounce(early)).resolves.toBeUndefined();
+    expect(stored()).toEqual([]);
+  });
+
   test("a bounce of one of our messages names that person", async () => {
     await ingestBounce({
       inbox_id: "inbox-1",

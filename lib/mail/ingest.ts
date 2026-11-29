@@ -237,7 +237,21 @@ export async function ingestBounce(bounce: Bounce): Promise<void> {
     .eq("provider_message_id", bounce.message_id)
     .maybeSingle();
   if (error) fail("bounced email read", error);
-  if (!email) return;
+  if (!email) {
+    // The send may not have stored its provider id yet: while this bot has a send in doubt to one
+    // of the bounced addresses, the event fails so AgentMail delivers it again later.
+    const { data: open, error: openError } = await createAdminClient()
+      .from("emails")
+      .select("to_address")
+      .eq("bot_id", bot.id)
+      .in("status", ["sending", "unconfirmed"]);
+    if (openError) fail("open sends read", openError);
+    const bounced = new Set(bounce.recipients.map((r) => r.address.toLowerCase()));
+    if (open.some((row) => bounced.has(row.to_address.toLowerCase()))) {
+      throw new Error("ingest: a bounce arrived before its send was confirmed");
+    }
+    return;
+  }
   await store(bot, {
     id: `bounce:${bounce.message_id}`,
     threadId: bounce.thread_id ?? null,
