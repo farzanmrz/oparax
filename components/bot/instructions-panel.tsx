@@ -49,6 +49,38 @@ export const instructionsCopy = {
   saveFailed: "The changes could not be saved. Try again.",
 } as const;
 
+type Settings = {
+  name: string;
+  senderName: string;
+  instructions: string;
+  trust: "ask" | "auto";
+  skills: string[];
+};
+
+/**
+ * What Save writes: only what the owner changed from the values the panel opened with, so a value
+ * changed elsewhere since (the polled bot) is never written back. Skills apply the owner's own
+ * switches onto the live list.
+ */
+export function settingsPatch(opened: Settings, edited: Settings, live: Settings) {
+  const fields = {
+    ...(edited.name.trim() !== opened.name.trim() && { name: edited.name }),
+    ...(edited.senderName.trim() &&
+      edited.senderName.trim() !== opened.senderName.trim() && { senderName: edited.senderName }),
+    ...(edited.instructions.trim() !== opened.instructions.trim() && {
+      instructions: edited.instructions,
+    }),
+    ...(edited.trust !== opened.trust && { trust: edited.trust }),
+  };
+  const added = edited.skills.filter((id) => !opened.skills.includes(id));
+  const removed = opened.skills.filter((id) => !edited.skills.includes(id));
+  const skills =
+    added.length + removed.length > 0
+      ? [...new Set([...live.skills, ...added])].filter((id) => !removed.includes(id))
+      : null;
+  return { fields: Object.keys(fields).length > 0 ? fields : null, skills };
+}
+
 /** The bot's settings, opened from Edit or Instructions (accepted instructions render). */
 export function InstructionsPanel({
   open,
@@ -70,12 +102,21 @@ export function InstructionsPanel({
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [confirmName, setConfirmName] = useState("");
+  const live: Settings = {
+    name: bot.name,
+    senderName: bot.senderName ?? "",
+    instructions: bot.instructions,
+    trust: bot.trust,
+    skills: enabledNow,
+  };
+  const [opened, setOpened] = useState<Settings>(live);
 
-  // Each opening starts from the bot as it is now.
+  // Each opening starts from the bot as it is now, and Save compares with that.
   const [openedFor, setOpenedFor] = useState(false);
   if (open !== openedFor) {
     setOpenedFor(open);
     if (open) {
+      setOpened(live);
       setName(bot.name);
       setSenderName(bot.senderName ?? "");
       setInstructions(bot.instructions);
@@ -89,16 +130,11 @@ export function InstructionsPanel({
   async function save() {
     setSaving(true);
     setError(null);
-    const patch = {
-      ...(name.trim() !== bot.name && { name }),
-      ...(senderName.trim() && senderName.trim() !== (bot.senderName ?? "") && { senderName }),
-      ...(instructions.trim() !== bot.instructions && { instructions }),
-      ...(trust !== bot.trust && { trust }),
-    };
+    const patch = settingsPatch(opened, { name, senderName, instructions, trust, skills }, live);
     const results = await Promise.all([
-      Object.keys(patch).length > 0 ? postJson(`/api/bots/${bot.id}`, patch, "PATCH") : null,
-      [...skills].sort().join() !== [...enabledNow].sort().join()
-        ? postJson(`/api/bots/${bot.id}/skills`, { skillIds: skills }, "PUT")
+      patch.fields ? postJson(`/api/bots/${bot.id}`, patch.fields, "PATCH") : null,
+      patch.skills
+        ? postJson(`/api/bots/${bot.id}/skills`, { skillIds: patch.skills }, "PUT")
         : null,
     ]);
     setSaving(false);
