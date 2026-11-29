@@ -3,7 +3,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { track } from "@/lib/analytics/events";
-import { EMAIL_LIMITS } from "@/lib/limits";
+import { bodySchema, subjectSchema } from "@/lib/mail/send";
 import { type OwnedBot, routeBot } from "@/lib/owner";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -11,16 +11,6 @@ import { createAdminClient } from "@/lib/supabase/admin";
 // the email under that bot the same way, and only then writes with the admin client.
 
 export const versionSchema = z.object({ version: z.number().int().min(1) }).strict();
-
-/** A subject is one line; a body keeps its line breaks. Both as limited in shared.md section 3. */
-export const subjectSchema = z
-  .string()
-  .transform((value) => value.replace(/[\r\n]+/g, " ").trim())
-  .pipe(z.string().min(1).max(EMAIL_LIMITS.subject));
-export const bodySchema = z
-  .string()
-  .transform((value) => value.replace(/\r\n?/g, "\n").trim())
-  .pipe(z.string().min(1).max(EMAIL_LIMITS.body));
 
 export const editSchema = z
   .object({ version: z.number().int().min(1), subject: subjectSchema, body: bodySchema })

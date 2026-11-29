@@ -3,9 +3,8 @@ import { z } from "zod";
 import { botOf, modeOf } from "@/lib/agent/ctx";
 import { track } from "@/lib/analytics/events";
 import { EMAIL_LIMITS } from "@/lib/limits";
-import { bodySchema, subjectSchema } from "@/lib/mail/actions";
 import { syncBotInbox } from "@/lib/mail/ingest";
-import { sendEmail } from "@/lib/mail/send";
+import { bodySchema, sendEmail, subjectSchema } from "@/lib/mail/send";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
 

@@ -1,8 +1,14 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { track } from "@/lib/analytics/events";
-import { FIRST_EMAILS_PER_BOT_PER_DAY, FOLLOW_UP_DAYS, SENDING_STALE_SECONDS } from "@/lib/limits";
+import {
+  EMAIL_LIMITS,
+  FIRST_EMAILS_PER_BOT_PER_DAY,
+  FOLLOW_UP_DAYS,
+  SENDING_STALE_SECONDS,
+} from "@/lib/limits";
 import {
   listMessages,
   type Mail,
@@ -25,6 +31,18 @@ export type SendError =
   | "mailCapReached"
   | "unconfirmed";
 export type SendResult = { ok: true } | { ok: false; error: SendError };
+
+// Kept here, outside the routes' Next.js module, because write_email loads them inside the
+// agent bundle, which cannot load Next.js.
+/** A subject is one line; a body keeps its line breaks. Both as limited in shared.md section 3. */
+export const subjectSchema = z
+  .string()
+  .transform((value) => value.replace(/[\r\n]+/g, " ").trim())
+  .pipe(z.string().min(1).max(EMAIL_LIMITS.subject));
+export const bodySchema = z
+  .string()
+  .transform((value) => value.replace(/\r\n?/g, "\n").trim())
+  .pipe(z.string().min(1).max(EMAIL_LIMITS.body));
 
 /** The header that finds a send again in the sent mail; invisible to the reader. */
 const ATTEMPT_HEADER = "X-Oparax-Attempt";
