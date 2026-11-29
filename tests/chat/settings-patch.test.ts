@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { settingsPatch } from "@/components/bot/instructions-panel";
+import { canSave, settingsPatch } from "@/components/bot/instructions-panel";
 
 const opened = {
   name: "Scout",
@@ -32,5 +32,21 @@ describe("saving the bot's settings", () => {
       fields: null,
       skills: null,
     });
+  });
+});
+
+describe("when Save is offered", () => {
+  test("not while an existing sender name is cleared", () => {
+    expect(canSave("Scout", "", "Sam")).toBe(false);
+    expect(canSave("Scout", "   ", "Sam")).toBe(false);
+  });
+
+  test("with a sender name, or with none when the bot never had one", () => {
+    expect(canSave("Scout", "Sam Lee", "Sam")).toBe(true);
+    expect(canSave("Scout", "", null)).toBe(true);
+  });
+
+  test("not without the bot's name", () => {
+    expect(canSave(" ", "Sam", "Sam")).toBe(false);
   });
 });

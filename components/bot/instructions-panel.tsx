@@ -81,6 +81,14 @@ export function settingsPatch(opened: Settings, edited: Settings, live: Settings
   return { fields: Object.keys(fields).length > 0 ? fields : null, skills };
 }
 
+/**
+ * Save is offered only with a name, and with a sender name once the bot has one: an emptied field
+ * would otherwise close the panel and silently keep the old value.
+ */
+export function canSave(name: string, senderName: string, savedSenderName: string | null) {
+  return name.trim().length > 0 && !(savedSenderName?.trim() && !senderName.trim());
+}
+
 /** The bot's settings, opened from Edit or Instructions (accepted instructions render). */
 export function InstructionsPanel({
   open,
@@ -357,7 +365,7 @@ export function InstructionsPanel({
           </Button>
           <Button
             onClick={() => void save()}
-            disabled={saving || name.trim().length === 0}
+            disabled={saving || !canSave(name, senderName, bot.senderName)}
             className="bg-[var(--brand)] text-white hover:bg-[var(--brand)]/90"
           >
             {saving ? <Spinner data-icon="inline-start" /> : null}
