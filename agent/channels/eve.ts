@@ -1,6 +1,6 @@
 import type { ChannelEventContext } from "eve/channels";
-import { type EveAuthFn, extractBearerToken, HttpError } from "eve/channels/auth";
-import { eveChannel } from "eve/channels/eve";
+import { extractBearerToken, HttpError } from "eve/channels/auth";
+import { type EveAuthFn, eveChannel } from "eve/channels/eve";
 import { deliveries, interaction, openInteractions, reply } from "eve/events";
 import { principalOf } from "@/lib/agent/ctx";
 import { verifyTicket } from "@/lib/agent/ticket";

@@ -1,0 +1,105 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import type { BotState } from "@/lib/bots/state";
+import { IDLE_POLL_SECONDS } from "@/lib/limits";
+
+/** Posted once when a chat opens, so a signed-in person's due work runs even with no tick (S11). */
+export const OPEN_HOOKS = ["/api/hooks/open/mail", "/api/hooks/open/follow-ups"] as const;
+
+/**
+ * Which other components' card routes exist on this branch. A card whose routes are not built
+ * shows its buttons disabled (S10); each component switches its family on when its routes land.
+ */
+export const ROUTES_READY = { mail: false, finding: false, computer: false, vault: false } as const;
+
+/** How often state is asked for while a turn runs or a card is pending (S7). */
+const BUSY_POLL_MS = 5_000;
+
+export function useOpenHooks(): void {
+  useEffect(() => {
+    for (const path of OPEN_HOOKS) {
+      // A missing route or a failure is ignored: the hooks are a convenience, the tick is the rule.
+      fetch(path, { method: "POST", keepalive: true }).catch(() => {});
+    }
+  }, []);
+}
+
+export type Posted = { ok: true; [key: string]: unknown } | { ok: false; error: string };
+
+/** One JSON action against a route; a non-JSON or failed answer reads as an error code. */
+export async function postJson(path: string, body?: unknown, method = "POST"): Promise<Posted> {
+  try {
+    const response = await fetch(path, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const parsed: unknown = await response.json().catch(() => null);
+    if (typeof parsed === "object" && parsed !== null && "ok" in parsed) return parsed as Posted;
+    return { ok: false, error: response.ok ? "invalid" : "unavailable" };
+  } catch {
+    return { ok: false, error: "unavailable" };
+  }
+}
+
+/**
+ * The bot's live state (S7): every 5 seconds while a turn runs or a card is pending, every
+ * IDLE_POLL_SECONDS while the chat is open and visible, and when the window regains focus.
+ */
+export function useBotState(initial: BotState) {
+  const [state, setState] = useState(initial);
+  const inFlight = useRef(false);
+  const botId = initial.bot.id;
+
+  const refresh = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      const response = await fetch(`/api/bots/${botId}/state`, { cache: "no-store" });
+      if (response.ok) setState((await response.json()) as BotState);
+    } catch {
+      // The next poll tries again.
+    } finally {
+      inFlight.current = false;
+    }
+  }, [botId]);
+
+  const pending =
+    state.bot.state === "working" ||
+    state.bot.openInteractions.length > 0 ||
+    state.emails.some((email) => email.status === "sending" || email.status === "unconfirmed") ||
+    state.bot.inboxState === "creating";
+
+  useEffect(() => {
+    const every = pending ? BUSY_POLL_MS : IDLE_POLL_SECONDS * 1000;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, every);
+    const onFocus = () => void refresh();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [pending, refresh]);
+
+  return { state, refresh };
+}
+
+/** What every chat card needs: the live state, a refresh, and the page's automatic messages. */
+export type ChatCards = {
+  readonly state: BotState;
+  readonly refresh: () => Promise<void>;
+  /** Sends one automatic message (S16); false while an open request holds messages. */
+  readonly say: (text: string) => Promise<boolean>;
+  readonly held: boolean;
+};
+
+export const ChatCardsContext = createContext<ChatCards | null>(null);
+
+export function useChatCards(): ChatCards {
+  const value = useContext(ChatCardsContext);
+  if (!value) throw new Error("useChatCards: a card rendered outside a bot chat");
+  return value;
+}

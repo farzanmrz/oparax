@@ -64,7 +64,13 @@ export type BotState = {
     receivedAt: string;
     seenAt: string | null;
   }[];
-  followUps: { id: string; emailId: string; dueAt: string; status: string }[];
+  followUps: {
+    id: string;
+    emailId: string;
+    dueAt: string;
+    status: string;
+    cancelReason: string | null;
+  }[];
   history: { role: "owner" | "bot"; text: string }[];
   limits: { emailsLeftToday: number; capReached: boolean; slotsLeft: number };
 };
@@ -153,7 +159,10 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
       .eq("bot_id", bot.id)
       .eq("user_id", user.id)
       .order("received_at"),
-    supabase.from("follow_ups").select("id, email_id, due_at, status").eq("bot_id", bot.id),
+    supabase
+      .from("follow_ups")
+      .select("id, email_id, due_at, status, cancel_reason")
+      .eq("bot_id", bot.id),
     admin
       .from("agent_sessions")
       .select("seeded")
@@ -276,6 +285,7 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
       emailId: followUp.email_id,
       dueAt: followUp.due_at,
       status: followUp.status,
+      cancelReason: followUp.cancel_reason,
     })),
     history,
     limits: {
