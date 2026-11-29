@@ -178,6 +178,17 @@ describe("claims that send nothing", () => {
     expect(track).toHaveBeenCalledWith("cap_reached", { limit: "emails" }, USER);
   });
 
+  test("a retried failed first email at the cap becomes a held draft", async () => {
+    setup({ email: email({ status: "failed", error: "notSent" }) });
+    db.on("sb_claim_email", () => {
+      Object.assign(stored(), { held: "emails_cap" });
+      return "cap";
+    });
+    expect(await sendEmail(input)).toEqual({ ok: false, error: "emailsCapReached" });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ status: "draft", held: "emails_cap", error: null });
+  });
+
   test("a draft edited before the claim answers stale and runs nothing tied to the claim", async () => {
     setup();
     const onClaimed = vi.fn(async () => {});

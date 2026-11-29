@@ -388,6 +388,16 @@ export async function sendEmail(input: {
     );
   }
   if (claim === "cap") {
+    // The claim marked the email held for the cap. A failed first email retried at the cap waits
+    // as a held draft like any other, instead of staying failed.
+    const { error: holdError } = await createAdminClient()
+      .from("emails")
+      .update({ status: "draft", error: null })
+      .eq("id", email.id)
+      .eq("bot_id", bot.id)
+      .eq("version", input.version)
+      .eq("status", "failed");
+    if (holdError) fail("cap hold", holdError);
     track("cap_reached", { limit: "emails" }, bot.user_id);
     return { ok: false, error: "emailsCapReached" };
   }
