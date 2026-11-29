@@ -2,9 +2,11 @@ import "server-only";
 
 import { drive } from "@/lib/computer/drive";
 import { type FillResult, fillOnComputer } from "@/lib/computer/fill";
+import { ensureComputer } from "@/lib/computer/sandbox";
+import { computerFailure } from "@/lib/computer/visits";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
-import type { StoredLogin } from "@/lib/vault/logins";
+import { readLogin, type StoredLogin } from "@/lib/vault/logins";
 
 // The only reader of a saved login's password. It lives in this call's memory and in the body of
 // the one HTTPS request fillOnComputer makes; never in a file, a command argument, a log line, a
@@ -89,4 +91,26 @@ export function fillAnswer(
         text: `The sign-in to ${site} did not complete. Do not try again on your own; tell the owner and keep to the public web.`,
       };
   }
+}
+
+/**
+ * sign_in after its approval: the login is read again through its owner, so a deleted login or a
+ * replaced password (a new version) types nothing; then the computer is started and filled.
+ */
+export async function signIn(
+  userId: string,
+  bot: BotRef,
+  input: { loginId: string; version: number },
+): Promise<{ card?: "note"; code?: string; text: string }> {
+  const login = await readLogin(userId, input.loginId);
+  if (!login || login.version !== input.version) {
+    return {
+      card: "note",
+      code: "loginChanged",
+      text: "That login changed or was removed since you asked, so nothing was typed. Ask again with the current login from the account data.",
+    };
+  }
+  const started = await ensureComputer(bot);
+  if (!started.ok) return computerFailure(started.error);
+  return fillAnswer(await fillLogin(bot, login), login.site);
 }

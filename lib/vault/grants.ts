@@ -1,5 +1,8 @@
 import "server-only";
 
+import type { ApprovalContext, ApprovalStatus } from "eve/tools/approval";
+import { z } from "zod";
+import { principalOf } from "@/lib/agent/ctx";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 // A vault_grants row is "Always allow" for one bot and one login, nothing wider. Callers prove the
@@ -36,14 +39,53 @@ export async function setGrant(
 }
 
 /** Whether this bot may use this login without asking, read fresh on every call. */
-export async function hasGrant(userId: string, botId: string, loginId: string): Promise<boolean> {
-  const { data, error } = await createAdminClient()
+export async function hasGrant(
+  userId: string,
+  botId: string,
+  loginId: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  let query = createAdminClient()
     .from("vault_grants")
     .select("login_id")
     .eq("login_id", loginId)
     .eq("bot_id", botId)
-    .eq("user_id", userId)
-    .maybeSingle();
+    .eq("user_id", userId);
+  if (signal) query = query.abortSignal(signal);
+  const { data, error } = await query.maybeSingle();
   if (error) fail("grant read", error);
   return !!data;
+}
+
+/** The two server-made values the model passes to sign_in, both from the account data. */
+export const signInInputSchema = z.object({ loginId: z.uuid(), version: z.int().min(1) }).strict();
+
+/**
+ * sign_in's approval, evaluated on every call. Eve's remembered approval is kept by tool name, so
+ * it would let one answer cover a different login; this reads the grant for this bot and this
+ * login instead. No grant means the owner is asked, and the request waits until answered.
+ */
+export async function signInApproval({
+  session,
+  toolInput,
+  abortSignal,
+}: Pick<ApprovalContext, "session" | "toolInput" | "abortSignal">): Promise<ApprovalStatus> {
+  const principal = principalOf(session.auth);
+  if (principal?.mode !== "bot" || !principal.botId) {
+    return { type: "denied", reason: "Signing in is only available in a bot's own chat." };
+  }
+  const input = signInInputSchema.safeParse(toolInput);
+  if (!input.success) {
+    return {
+      type: "denied",
+      reason: "Pass loginId and version of a saved login from the account data.",
+    };
+  }
+  const granted = await hasGrant(
+    principal.userId,
+    principal.botId,
+    input.data.loginId,
+    abortSignal,
+  );
+  return granted ? "approved" : "user-approval";
 }
