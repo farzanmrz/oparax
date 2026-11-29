@@ -53,13 +53,23 @@ export function EmailCard({ emailId }: { readonly emailId: string }) {
   const { state, refresh } = useChatCards();
   const [pending, setPending] = useState<Action | null>(null);
   // The version is the one shown when Edit opened, so a save over a newer edit from another tab is
-  // refused as stale instead of silently replacing it; the typed text stays in the editor.
-  const [editing, setEditing] = useState<{ subject: string; body: string; version: number } | null>(
-    null,
-  );
+  // refused as stale instead of silently replacing it. The typed text stays in the editor, the
+  // newer version is shown beside it, and the editor moves to that version (null until the
+  // refreshed state arrives), so a second, deliberate Save replaces what the owner has now seen.
+  const [editing, setEditing] = useState<{
+    subject: string;
+    body: string;
+    version: number | null;
+    stale: boolean;
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const email = state.emails.find((row) => row.id === emailId);
   if (!email) return null;
+  const editable = email.status === "draft" || email.status === "failed";
+  if (editing && !editable) setEditing(null);
+  else if (editing?.stale && editing.version === null) {
+    setEditing({ ...editing, version: email.version });
+  }
 
   const person = state.people.find((row) => row.id === email.personId);
   const base = `/api/bots/${state.bot.id}/emails/${emailId}`;
@@ -76,6 +86,9 @@ export function EmailCard({ emailId }: { readonly emailId: string }) {
       setNotice(codeText(result.error) ?? codes.notSent);
     }
     await refresh();
+    if (action === "edit" && !result.ok && result.error === "stale") {
+      setEditing((now) => (now ? { ...now, version: null, stale: true } : now));
+    }
     setPending(null);
   }
 
@@ -100,13 +113,16 @@ export function EmailCard({ emailId }: { readonly emailId: string }) {
           <dd className="truncate text-t2">{state.bot.emailAddress ?? state.bot.name}</dd>
           <dt className="text-t3">{chat.to}</dt>
           <dd className="truncate text-t2">{person ? `${person.name} <${email.to}>` : email.to}</dd>
-          {editing ? null : (
+          {editing && !editing.stale ? null : (
             <>
               <dt className="text-t3">{chat.subject}</dt>
               <dd className="font-semibold text-t1">{email.subject}</dd>
             </>
           )}
         </dl>
+        {editing?.stale ? (
+          <p className="text-[14.5px] leading-6 whitespace-pre-wrap text-t2">{email.body}</p>
+        ) : null}
         {editing ? (
           <FieldGroup className="gap-3">
             <Field>
@@ -159,8 +175,15 @@ export function EmailCard({ emailId }: { readonly emailId: string }) {
             <>
               <Button
                 size="sm"
-                onClick={() => act("edit", editing)}
-                disabled={!ready || pending !== null}
+                onClick={() =>
+                  editing.version !== null &&
+                  act("edit", {
+                    subject: editing.subject,
+                    body: editing.body,
+                    version: editing.version,
+                  })
+                }
+                disabled={!ready || pending !== null || editing.version === null}
               >
                 {pending === "edit" ? <Spinner data-icon="inline-start" /> : null}
                 {chat.saveChanges}
@@ -193,7 +216,12 @@ export function EmailCard({ emailId }: { readonly emailId: string }) {
                 size="sm"
                 variant="ghost"
                 onClick={() =>
-                  setEditing({ subject: email.subject, body: email.body, version: email.version })
+                  setEditing({
+                    subject: email.subject,
+                    body: email.body,
+                    version: email.version,
+                    stale: false,
+                  })
                 }
                 disabled={!ready || pending !== null}
               >
