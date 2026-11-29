@@ -1,0 +1,165 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { type FakeDb, fakeDb, type Row } from "../fakes/db";
+
+let db: FakeDb;
+const rocketreach = vi.fn();
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
+vi.mock("@/lib/analytics/events", () => ({ track: () => {} }));
+
+const findEmailModule = await import("@/agent/tools/find_email");
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const BOT = "33333333-3333-4333-8333-333333333333";
+const PERSON = "44444444-4444-4444-8444-444444444444";
+
+type Tool = {
+  approval: { request: (ctx: unknown) => unknown };
+  execute: (input: unknown, ctx: unknown) => Promise<unknown>;
+};
+type Dynamic = Record<symbol, (ctx: unknown) => Promise<Tool | null>>;
+
+const ctx = {
+  session: {
+    id: "s-chat",
+    turn: { id: "t-1" },
+    auth: {
+      current: {
+        authenticator: "oparax",
+        principalType: "user",
+        principalId: USER,
+        attributes: { botId: BOT, mode: "bot" },
+      },
+    },
+  },
+  memo: (_key: unknown, fn: () => unknown) => fn(),
+};
+
+async function tool(): Promise<Tool> {
+  const found = await (findEmailModule.default as unknown as Dynamic)[Symbol.for("eve.dynamic")](
+    ctx,
+  );
+  if (!found) throw new Error("tool hidden");
+  return found;
+}
+
+/** The RocketReach endpoints the tool reached, in order. */
+const calls = () => rocketreach.mock.calls.map(([url]) => new URL(String(url)).pathname);
+
+const completeProfile = {
+  id: 42,
+  status: "complete",
+  name: "Jane Doe",
+  current_employer: "Acme",
+  current_employer_domain: "acme.com",
+  current_work_email: "jane.doe@acme.com",
+  emails: [{ email: "jane.doe@acme.com", type: "professional", smtp_valid: "valid" }],
+};
+
+function setup(person: Row = {}) {
+  db = fakeDb({
+    tables: {
+      agent_sessions: [
+        { session_id: "s-chat", bot_id: BOT, user_id: USER, mode: "bot", runtime: "local" },
+      ],
+      bots: [{ id: BOT, user_id: USER, deleting_at: null }],
+      accounts: [{ user_id: USER, rocketreach_state: "connected", rocketreach_secret_id: "sec-1" }],
+      people: [
+        {
+          id: PERSON,
+          bot_id: BOT,
+          name: "Jane Doe",
+          company: "Acme",
+          profile_url: null,
+          email: null,
+          lookup_state: "none",
+          lookup_ref: null,
+          ...person,
+        },
+      ],
+    },
+  });
+  db.on("sb_secret_read", () => "rr-key");
+}
+
+beforeEach(() => {
+  vi.stubEnv("VERCEL_ENV", "");
+  rocketreach.mockReset();
+  rocketreach.mockImplementation(
+    async (url: URL) =>
+      new Response(
+        JSON.stringify(url.pathname.endsWith("checkStatus") ? [completeProfile] : completeProfile),
+      ),
+  );
+  vi.stubGlobal("fetch", (...a: unknown[]) => rocketreach(...a));
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe("the RocketReach lookup", () => {
+  test("asks the owner on every call", async () => {
+    setup();
+    const lookup = await tool();
+    expect(lookup.approval.request({ toolInput: { personId: PERSON } })).toBe("user-approval");
+    expect(lookup.approval.request({ toolInput: { personId: PERSON } })).toBe("user-approval");
+  });
+
+  test("is not offered when RocketReach is not connected", async () => {
+    setup();
+    db.rows("accounts")[0].rocketreach_state = "invalid";
+    expect(
+      await (findEmailModule.default as unknown as Dynamic)[Symbol.for("eve.dynamic")](ctx),
+    ).toBeNull();
+  });
+
+  test("an approved lookup submits once and saves a verified work address", async () => {
+    setup();
+    await (await tool()).execute({ personId: PERSON }, ctx);
+    expect(calls()).toEqual(["/api/v2/person/lookup"]);
+    expect(db.find("people", PERSON)).toMatchObject({
+      email: "jane.doe@acme.com",
+      email_source: "rocketreach",
+      email_state: "found",
+      lookup_state: "done",
+      lookup_ref: "42",
+    });
+  });
+
+  test("a person already pending is read back by its id, never submitted again", async () => {
+    setup({ lookup_state: "pending", lookup_ref: "42" });
+    await (await tool()).execute({ personId: PERSON }, ctx);
+    expect(calls()).toEqual(["/api/v2/person/checkStatus"]);
+    expect(db.find("people", PERSON)?.email).toBe("jane.doe@acme.com");
+  });
+
+  test("a lookup claimed by another call is not submitted again", async () => {
+    setup({ lookup_state: "pending", lookup_ref: null });
+    await (await tool()).execute({ personId: PERSON }, ctx);
+    expect(calls()).toEqual([]);
+  });
+
+  test("an unclear submission is left unknown and is not retried", async () => {
+    setup();
+    rocketreach.mockResolvedValueOnce(new Response("oops", { status: 500 }));
+    await (await tool()).execute({ personId: PERSON }, ctx);
+    expect(db.find("people", PERSON)?.lookup_state).toBe("unknown");
+    rocketreach.mockClear();
+    await (await tool()).execute({ personId: PERSON }, ctx);
+    expect(calls()).toEqual([]);
+  });
+
+  test("a rejected key marks RocketReach invalid", async () => {
+    setup();
+    rocketreach.mockResolvedValueOnce(new Response("{}", { status: 401 }));
+    await (await tool()).execute({ personId: PERSON }, ctx);
+    expect(db.rows("accounts")[0].rocketreach_state).toBe("invalid");
+  });
+
+  test("a person who already has an address is not looked up", async () => {
+    setup({ email: "jane@acme.com" });
+    await (await tool()).execute({ personId: PERSON }, ctx);
+    expect(calls()).toEqual([]);
+  });
+});
