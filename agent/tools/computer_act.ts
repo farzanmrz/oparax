@@ -25,7 +25,7 @@ const computerAct = defineTool({
   description: [
     "Acts on the page now open in the bot's browser, on its computer: click a visible link or button by its text, type text into the focused field, or press one key.",
     `For click, value is the visible text of the link or button. For type, value is the text to type; it never types into a password field. For press, value is one of: ${KEYS.join(", ")}.`,
-    "Sign in only with sign_in, never by typing. Read the page again with computer_read to see the result.",
+    "Never type a username or password: sign in with sign_in, or ask the owner to take control and sign in themselves. Read the page again with computer_read to see the result.",
   ].join(" "),
   inputSchema: z.object({
     action: z.enum(["click", "type", "press"]),

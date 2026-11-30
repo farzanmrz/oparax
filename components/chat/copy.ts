@@ -92,7 +92,11 @@ export const chat = {
 
 export const setupSteps = [
   { id: "who", label: "Who it goes after", hint: "first" },
-  { id: "where", label: "Where it looks", hint: "the web, plus LinkedIn if you save a login" },
+  {
+    id: "where",
+    label: "Where it looks",
+    hint: "the web, plus sites you sign in to, like LinkedIn",
+  },
   { id: "name", label: "What it's called", hint: "it suggests a name, you can change it" },
   { id: "send", label: "Where it sends from", hint: "its own email address, which you pick" },
 ] as const;

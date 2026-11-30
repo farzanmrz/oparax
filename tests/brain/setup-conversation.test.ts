@@ -153,3 +153,14 @@ describe("the pages a sign-in may return to", () => {
     expect(safeAuthDestination("/vault")).toBe("/vault");
   });
 });
+
+describe("signing a bot in to a site", () => {
+  test("at the where it looks step the bot offers signing in yourself or a saved login", async () => {
+    bot({ setup_state: "where" });
+    const text = JSON.stringify(await resolve(botModule, turnContext()));
+    expect(text).toContain("signing in themselves on your computer");
+    expect(text).toContain("Continue with Google");
+    expect(text).toContain("Vault");
+    expect(text).toContain("Take control");
+  });
+});
