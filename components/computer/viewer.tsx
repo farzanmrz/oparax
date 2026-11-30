@@ -82,6 +82,8 @@ export function Viewer({
       client.focusOnClick = view.kind === "control";
       client.background = "transparent";
       client.addEventListener("disconnect", () => {
+        // The session is already over, so the cleanup below has nothing left to disconnect.
+        rfb = null;
         if (!cancelled) closed.current();
       });
       rfb = client;
