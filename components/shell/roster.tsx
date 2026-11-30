@@ -14,7 +14,14 @@ import { cn } from "@/lib/utils";
 const copy = landingContent.shell;
 
 /** The + button: asks the server for a bot (a new one, or the one already in setup) and opens it. */
-export function NewBotButton({ labeled = false }: { readonly labeled?: boolean }) {
+export function NewBotButton({
+  labeled = false,
+  label = copy.newBot,
+}: {
+  readonly labeled?: boolean;
+  /** The labeled button's words, when a page asks for the same action by another name. */
+  readonly label?: string;
+}) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +50,7 @@ export function NewBotButton({ labeled = false }: { readonly labeled?: boolean }
       {labeled ? (
         <Button onClick={create} disabled={pending} className="h-10 px-4 text-[14px]">
           {pending ? <Spinner data-icon="inline-start" /> : <Plus data-icon="inline-start" />}
-          {pending ? copy.creating : copy.newBot}
+          {pending ? copy.creating : label}
         </Button>
       ) : (
         <Button

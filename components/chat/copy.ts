@@ -155,7 +155,16 @@ export const welcome = {
   },
   shared: "Shared by every bot. Edit it any time in Settings.",
   ready: "Set up your first bot",
-  placeholder: "For example: we sell leather swatches to independent footwear designers in the UK",
+  readyTitle: "Your business memory is ready",
+  readyDetail: "Next, tell a bot who to find. You can keep correcting the memory here.",
+  // The message box asks for whatever the memory still lacks, so it follows the conversation.
+  placeholders: {
+    sells: "What do you sell? You can paste a link to your website",
+    buyers: "Who buys it?",
+    proof: "What proof can you point to? A link works too",
+    voice: "How should your emails sound, and what should they never say?",
+    done: "Correct anything here, or set up your first bot",
+  },
 } as const;
 
 export const panel = {

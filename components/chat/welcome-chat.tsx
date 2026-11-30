@@ -1,14 +1,13 @@
 "use client";
 
 import { Lock, Sparkles } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useRef } from "react";
 import type { ComposerHandle } from "@/components/chat/composer";
 import { ChatConversation, ChatSession } from "@/components/chat/conversation";
 import { welcome } from "@/components/chat/copy";
+import { NewBotButton } from "@/components/shell/roster";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Memory } from "@/lib/memory/memory";
 import { cn } from "@/lib/utils";
@@ -27,6 +26,7 @@ export function WelcomeChat({ memory, done }: { readonly memory: Memory; readonl
     [router],
   );
   const filled = FIELDS.filter((field) => memory[field].length > 0).length;
+  const missing = FIELDS.find((field) => memory[field].length === 0);
 
   return (
     <div className="grid min-h-dvh min-[1100px]:grid-cols-[minmax(0,1fr)_380px]">
@@ -35,13 +35,9 @@ export function WelcomeChat({ memory, done }: { readonly memory: Memory; readonl
           <h1 className="text-[18px] font-semibold tracking-[-0.01em] text-t1">{welcome.title}</h1>
           <p className="truncate text-[13px] text-t3">{welcome.subtitle}</p>
           {done ? (
-            <Button
-              asChild
-              size="sm"
-              className="ml-auto bg-[var(--brand)] text-white hover:bg-[var(--brand)]/90"
-            >
-              <Link href="/bots">{welcome.ready}</Link>
-            </Button>
+            <div className="ml-auto">
+              <NewBotButton labeled label={welcome.ready} />
+            </div>
           ) : null}
         </header>
         <ChatSession sessionUrl="/api/welcome/session">
@@ -50,7 +46,8 @@ export function WelcomeChat({ memory, done }: { readonly memory: Memory; readonl
               key={sessionId}
               sessionId={sessionId}
               bearer={bearer}
-              placeholder={welcome.placeholder}
+              placeholder={welcome.placeholders[missing ?? "done"]}
+              tray={done ? () => <Ready /> : undefined}
               intro={<Intro filled={filled} onPick={(text) => composer.current?.fill(text)} />}
               composerRef={composer}
               onToolDone={onToolDone}
@@ -95,6 +92,22 @@ export function WelcomeChat({ memory, done }: { readonly memory: Memory; readonl
         </section>
       </aside>
     </div>
+  );
+}
+
+/** Above the message box once the memory can start a bot: the next step, where the eyes are. */
+function Ready() {
+  return (
+    <section
+      aria-label={welcome.readyTitle}
+      className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-[var(--window)] p-4 shadow-[var(--card-shadow),var(--top-light)]"
+    >
+      <div className="min-w-0 flex-1">
+        <p className="text-[14px] font-semibold text-t1">{welcome.readyTitle}</p>
+        <p className="text-[13px] text-t2">{welcome.readyDetail}</p>
+      </div>
+      <NewBotButton labeled label={welcome.ready} />
+    </section>
   );
 }
 

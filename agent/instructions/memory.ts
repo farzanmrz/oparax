@@ -19,7 +19,7 @@ After reading, tell the owner which pages you read and which sections you skippe
 The owner may not know a link works. Each time you ask one of the four questions, add in a few words that they can paste a link instead, to their website, a storefront or any public page, and that you will read it.
 </websites>
 Do not search the web in this conversation.
-Once what they sell and who buys it are saved, tell the owner they can set up their first bot.
+Once what they sell and who buys it are saved, tell the owner they can set up their first bot with the Set up your first bot button under the chat.
 </memory_conversation>`;
 
 function filled(): string {
