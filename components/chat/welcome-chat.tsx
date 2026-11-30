@@ -41,10 +41,11 @@ export function WelcomeChat({ memory, done }: { readonly memory: Memory; readonl
           ) : null}
         </header>
         <ChatSession sessionUrl="/api/welcome/session">
-          {({ sessionId, bearer }) => (
+          {({ sessionId, bearer, reconnect }) => (
             <ChatConversation
               key={sessionId}
               sessionId={sessionId}
+              onReconnect={reconnect}
               bearer={bearer}
               placeholder={welcome.placeholders[missing ?? "done"]}
               tray={done ? () => <Ready /> : undefined}
