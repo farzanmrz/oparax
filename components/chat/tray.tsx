@@ -41,7 +41,10 @@ export function Tray({ inChat }: { readonly inChat: ReadonlySet<string> }) {
   if (timed.length + failed.length + replies.length === 0) return null;
 
   return (
-    <section aria-label={chat.tray} className="flex max-h-[45dvh] flex-col gap-2 overflow-y-auto">
+    <section
+      aria-label={chat.tray}
+      className="relative flex max-h-[45dvh] flex-col gap-2 overflow-y-auto"
+    >
       <h2 className="font-mono text-[11px] tracking-[0.06em] text-t3 uppercase">{chat.tray}</h2>
       {failed.map((followUp) => (
         <p

@@ -69,7 +69,7 @@ function Rail({ account, bots }: { readonly account: ShellAccount; readonly bots
         </span>
         <NewBotButton />
       </div>
-      <nav aria-label={copy.bots} className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+      <nav aria-label={copy.bots} className="relative min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         <p
           className={cn(
             "px-2 pt-2 pb-2 font-mono text-[11px] tracking-[0.06em] text-t3 uppercase",

@@ -177,7 +177,7 @@ export function InstructionsPanel({
           <SheetTitle className="text-[20px] text-t1">{bot.name}</SheetTitle>
           <SheetDescription className="text-t2">{instructionsCopy.subtitle}</SheetDescription>
         </SheetHeader>
-        <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="relative flex-1 overflow-y-auto px-6 py-5">
           <FieldGroup className="gap-6">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field>
