@@ -5,7 +5,7 @@ import type { IncomingMessage } from "node:http";
 import { request } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { Readability } from "@mozilla/readability";
-import { JSDOM } from "jsdom";
+import { parseHTML } from "linkedom";
 
 // The rules of origin/main:lib/verify.py:114-164 (shared.md S15). eve/tools/web_fetch exports only
 // its tool definition, not a transport to call directly, so the connection is checked here: every
@@ -238,9 +238,16 @@ function pageLinks(document: Document, pageUrl: string): PageLink[] {
   const self = parseTarget(pageUrl);
   if (self) seen.add(self.toString());
   const links: PageLink[] = [];
-  for (const anchor of Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+  for (const anchor of Array.from(document.querySelectorAll("a[href]"))) {
     if (links.length >= MAX_LINKS) break;
-    const target = parseTarget(anchor.href);
+    // The parser keeps the attribute as written, so the address is resolved against the page here.
+    let absolute: string;
+    try {
+      absolute = new URL(anchor.getAttribute("href") ?? "", pageUrl).toString();
+    } catch {
+      continue;
+    }
+    const target = parseTarget(absolute);
     const label = words(anchor.textContent);
     if (!target || !label || seen.has(target.toString())) continue;
     seen.add(target.toString());
@@ -250,18 +257,21 @@ function pageLinks(document: Document, pageUrl: string): PageLink[] {
   return links;
 }
 
-/** The page's readable text and links. jsdom runs no scripts and loads no resources unless asked to. */
+/**
+ * The page's readable text and links. linkedom only parses: it runs no scripts and loads nothing.
+ * It replaced jsdom, which had to stay outside Eve's bundle and whose dependencies the hosted
+ * runtime then refused to load (ERR_REQUIRE_ESM on Vercel, November 30, 2026), which stopped the
+ * whole bot service from starting there. linkedom is bundled, so nothing is loaded at run time.
+ */
 export function readable(
   html: string,
   url: string,
 ): { title: string; text: string; links: PageLink[] } {
-  const dom = new JSDOM(html, { url });
-  const document = dom.window.document;
+  const document = parseHTML(html).document as unknown as Document;
   // Read before Readability, which rewrites the document it parses.
   const links = pageLinks(document, url);
   const article = new Readability(document).parse();
   const raw = article?.textContent || document.body?.textContent || "";
-  dom.window.close();
   return {
     title: (article?.title || document.title || "").replace(/\s+/g, " ").trim(),
     text: raw
