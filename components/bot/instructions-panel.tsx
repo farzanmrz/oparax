@@ -32,7 +32,7 @@ export const instructionsCopy = {
   shared: "Added on top of the Oparax sales system prompt, which every bot shares",
   skills: "Skills",
   skillsHint: "from your account library",
-  noSkills: "No skills yet. Add them on the Connect apps page.",
+  noSkills: "No skills yet. Add them under Skills at the bottom left.",
   address: "Address",
   noAddress: "Not created yet",
   computer: "Computer",
