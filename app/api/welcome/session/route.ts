@@ -11,7 +11,11 @@ export async function POST(request: Request) {
   const owner = await routeUser();
   if (owner instanceof NextResponse) return owner;
   try {
-    const row = await ensureSession({ userId: owner.user.id, botId: null, mode: "memory" });
+    const fresh = new URL(request.url).searchParams.get("fresh") === "1";
+    const row = await ensureSession(
+      { userId: owner.user.id, botId: null, mode: "memory" },
+      { fresh },
+    );
     return NextResponse.json(sessionTicket(row), { headers: { "cache-control": "no-store" } });
   } catch (error) {
     reportServerException(error, { tags: { area: "session" }, distinctId: owner.user.id });

@@ -93,3 +93,39 @@ describe("replacing a bot chat's dead session", () => {
     expect(db.find("bots", BOT)?.open_interactions).toEqual(waiting);
   });
 });
+
+describe("a chat session on a local machine", () => {
+  test("Eve's unsupported answer keeps the session, so a working bot is not cut off", async () => {
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.endsWith("/session")
+        ? Response.json({ sessionId: "s-new" })
+        : Response.json({ ok: true, status: "unsupported" }),
+    );
+    const row = await ensureSession({ userId: USER, botId: BOT, mode: "bot" });
+    expect(row.session_id).toBe("s-old");
+    expect(db.find("bots", BOT)).toMatchObject({ open_interactions: waiting, state: "working" });
+  });
+
+  test("a session Eve no longer has is still replaced", async () => {
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.endsWith("/session")
+        ? Response.json({ sessionId: "s-new" })
+        : Response.json({ ok: true, status: "no_active_session" }),
+    );
+    const row = await ensureSession({ userId: USER, botId: BOT, mode: "bot" });
+    expect(row.session_id).toBe("s-new");
+  });
+
+  test("the owner's Reconnect replaces it without asking Eve", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(url);
+      return url.endsWith("/session")
+        ? Response.json({ sessionId: "s-new" })
+        : Response.json({ ok: true, status: "unsupported" });
+    });
+    const row = await ensureSession({ userId: USER, botId: BOT, mode: "bot" }, { fresh: true });
+    expect(row.session_id).toBe("s-new");
+    expect(asked.every((url) => url.endsWith("/session"))).toBe(true);
+  });
+});

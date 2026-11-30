@@ -55,6 +55,8 @@ export const chat = {
   skip: "Skip",
   skipped: "Skipped",
   writeFirstEmail: "Write the first email",
+  writeFirstEmailTo: (name: string) => `Write the first email to ${name}.`,
+  reconnect: "Reconnect",
   emailDraft: "Email draft",
   followUpDraft: "Follow-up draft",
   replyDraft: "Reply draft",

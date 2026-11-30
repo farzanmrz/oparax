@@ -72,7 +72,12 @@ export function ChatSession({
   children,
 }: {
   readonly sessionUrl: string;
-  readonly children: (session: { sessionId: string; bearer: () => Promise<string> }) => ReactNode;
+  readonly children: (session: {
+    sessionId: string;
+    bearer: () => Promise<string>;
+    /** Replaces the chat's session with a new one; the stored conversation comes back with it. */
+    reconnect: () => Promise<void>;
+  }) => ReactNode;
 }) {
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [failed, setFailed] = useState(false);
@@ -102,6 +107,13 @@ export function ChatSession({
     return next.bearer;
   }, [sessionUrl]);
 
+  const reconnect = useCallback(async () => {
+    const next = await fetchTicket(`${sessionUrl}?fresh=1`);
+    if (!next) return;
+    current.current = next;
+    setTicket(next);
+  }, [sessionUrl]);
+
   if (failed) {
     return (
       <p role="alert" className="p-6 text-[14px] text-[var(--error)]">
@@ -116,7 +128,7 @@ export function ChatSession({
       </p>
     );
   }
-  return <>{children({ sessionId: ticket.sessionId, bearer })}</>;
+  return <>{children({ sessionId: ticket.sessionId, bearer, reconnect })}</>;
 }
 
 function isCapError(error: unknown): boolean {
@@ -142,6 +154,8 @@ export function ChatConversation({
   onAccepted,
   onToolDone,
   onRequest,
+  onReconnect,
+  autoLabel,
 }: {
   readonly sessionId: string;
   readonly bearer: () => Promise<string>;
@@ -161,6 +175,10 @@ export function ChatConversation({
   readonly onToolDone?: (name: string) => void;
   /** Once per newly opened request, so its popup reads the state it names (a sign-in's login). */
   readonly onRequest?: () => Promise<boolean>;
+  /** The owner's way out of a chat that stopped answering: a new session with the same history. */
+  readonly onReconnect?: () => Promise<void>;
+  /** Plain words for a message the page sent for the owner (a button press), or null for theirs. */
+  readonly autoLabel?: (text: string) => string | null;
 }) {
   const [failure, setFailure] = useState<"cap" | "failed" | null>(null);
   const [stopFailed, setStopFailed] = useState(false);
@@ -238,7 +256,7 @@ export function ChatConversation({
         <MessageResponse key={key}>{item.text}</MessageResponse>
       ) : (
         <p key={key} className="whitespace-pre-wrap">
-          {item.text}
+          {autoLabel?.(item.text) ?? item.text}
         </p>
       );
     }
@@ -267,7 +285,11 @@ export function ChatConversation({
               from={item.role === "owner" ? "user" : "assistant"}
             >
               <MessageContent className="text-[15px] leading-7 text-t1">
-                {item.role === "bot" ? <MessageResponse>{item.text}</MessageResponse> : item.text}
+                {item.role === "bot" ? (
+                  <MessageResponse>{item.text}</MessageResponse>
+                ) : (
+                  (autoLabel?.(item.text) ?? item.text)
+                )}
               </MessageContent>
             </Message>
           ))}
@@ -297,6 +319,11 @@ export function ChatConversation({
                   onClick={() => void send(lastText.current ?? "")}
                 >
                   {chat.retry}
+                </Button>
+              ) : null}
+              {!showCap && onReconnect ? (
+                <Button size="sm" variant="outline" onClick={() => void onReconnect()}>
+                  {chat.reconnect}
                 </Button>
               ) : null}
             </div>

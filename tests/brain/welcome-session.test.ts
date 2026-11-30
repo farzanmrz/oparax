@@ -31,6 +31,9 @@ describe("the first setup chat's session", () => {
   test("a person gets the memory session", async () => {
     checkBot.mockResolvedValue({ isBot: false });
     expect((await call()).status).toBe(200);
-    expect(ensureSession).toHaveBeenCalledWith({ userId: "u", botId: null, mode: "memory" });
+    expect(ensureSession).toHaveBeenCalledWith(
+      { userId: "u", botId: null, mode: "memory" },
+      { fresh: false },
+    );
   });
 });

@@ -89,7 +89,14 @@ async function sessionAlive(owner: Owner, sessionId: string): Promise<boolean> {
   const body = replyBodySchema.safeParse(await response.json().catch(() => null));
   const status = body.success ? body.data.status : undefined;
   const code = body.success ? body.data.code : undefined;
-  if (response.ok) return !(status && GONE_STATUS.has(status));
+  // On a local machine Eve answers "unsupported" for every session, live or finished, because its
+  // local store never moves a session (measured November 30, 2026). Read as gone, that replaced
+  // the chat's session on every page load and every bearer renewal, and cut the page off from a
+  // bot that was still working. Locally only "no_active_session" means gone.
+  if (response.ok) {
+    if (status === "unsupported" && runtimeKey() === "local") return true;
+    return !(status && GONE_STATUS.has(status));
+  }
   if (code && GONE_CODES.has(code)) return false;
   if (response.status === 410) return false;
   throw new Error(`session: Eve could not prepare the session (${response.status})`);
@@ -115,14 +122,18 @@ async function findRow(owner: Owner): Promise<SessionRow | null> {
  * longer runs is replaced; the replacement starts unseeded, so the channel imports the stored
  * conversation with its first message.
  */
-export async function ensureSession(owner: {
-  userId: string;
-  botId: string | null;
-  mode: "bot" | "memory";
-}): Promise<SessionRow> {
+export async function ensureSession(
+  owner: {
+    userId: string;
+    botId: string | null;
+    mode: "bot" | "memory";
+  },
+  // `fresh` is the owner's own Reconnect: the stored session is replaced without asking Eve.
+  { fresh = false }: { fresh?: boolean } = {},
+): Promise<SessionRow> {
   const admin = createAdminClient();
   const existing = await findRow(owner);
-  if (existing && (await sessionAlive(owner, existing.session_id))) return existing;
+  if (existing && !fresh && (await sessionAlive(owner, existing.session_id))) return existing;
   if (existing) {
     const { data: removed, error: deleteError } = await admin
       .from("agent_sessions")

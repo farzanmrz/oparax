@@ -41,6 +41,17 @@ export function BotChat({
   // so new cards and the computer panel appear as the bot works rather than at the next poll.
   const reread = useCallback(() => refresh(), [refresh]);
 
+  // The page's own message for a button press names an id only; the chat shows it in plain words.
+  const autoLabel = useCallback(
+    (text: string) => {
+      const saved = /^I saved the person with id ([0-9a-f-]{36})\.$/.exec(text);
+      if (!saved) return null;
+      const person = state.people.find((row) => row.id === saved[1]);
+      return person ? chat.writeFirstEmailTo(person.name) : chat.writeFirstEmail;
+    },
+    [state.people],
+  );
+
   const current = setupStepOf(state.bot.setupState, state.bot.name);
   const step = setupSteps.findIndex((item) => item.id === current);
   const intro =
@@ -58,10 +69,12 @@ export function BotChat({
             onInstructions={() => setEditing(true)}
           />
           <ChatSession sessionUrl={`/api/bots/${state.bot.id}/session`}>
-            {({ sessionId, bearer }) => (
+            {({ sessionId, bearer, reconnect }) => (
               <ChatConversation
                 key={sessionId}
                 sessionId={sessionId}
+                onReconnect={reconnect}
+                autoLabel={autoLabel}
                 bearer={bearer}
                 placeholder={chat.placeholder(state.bot.name)}
                 history={state.history}
