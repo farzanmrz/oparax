@@ -40,12 +40,16 @@ async function readFor(botId: string, url: URL): Promise<{ url: string; text: st
   return { url: page.finalUrl, text: page.text };
 }
 
+/** What the bot does after a card: the owner decides later, so the search goes on. */
+const NEXT =
+  "The person now waits in the People panel for the owner to save or skip later. Do not wait for the owner and do not ask to continue: go on to the next person now, unless you have reached the number the owner asked for, run out of leads or hit a limit.";
+
 const showPersonTool = defineTool({
   description: [
     "Shows the owner one real person on a card with Save and Skip, after checking the page you read names them in that role at that company.",
     "Use it once per person, only after reading the page with read_page or on the computer, and never for someone the records show as saved or skipped.",
     "Pass the person's full name, their role and company as the page writes them, the https address of that page as sourceUrl, a quote copied exactly from the page that holds the name right beside the role, and an email or profileUrl only when the page shows one.",
-    "It returns the person card, or a note with the fixed reason nobody was confirmed.",
+    "It returns the person card, or a note with the fixed reason nobody was confirmed. After a card, go straight on to the next person.",
   ].join(" "),
   inputSchema: z.object({
     name: z.string().min(1).max(200),
@@ -84,8 +88,8 @@ const showPersonTool = defineTool({
       card: "person",
       personId: shown.id,
       text: checked.email
-        ? "The card is shown with the address the page gives. Wait for the owner to save or skip."
-        : "The card is shown. Wait for the owner to save or skip.",
+        ? `The card is shown with the address the page gives. ${NEXT}`
+        : `The card is shown. ${NEXT}`,
     };
   },
 });
