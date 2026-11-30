@@ -2,7 +2,7 @@ import "server-only";
 
 import { GMAIL_WATCH_DAYS } from "@/lib/limits";
 import type { Message } from "@/lib/mail/agentmail";
-import { getGmailMessage, getThread, toMessage } from "@/lib/mail/gmail";
+import { type GmailMessage, getGmailMessage, getThread, toMessage } from "@/lib/mail/gmail";
 import { openGmail } from "@/lib/mail/gmail-accounts";
 import { reportServerLog } from "@/lib/observability/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -55,7 +55,7 @@ async function watchedThreads(bot: Bot): Promise<string[]> {
 
 /**
  * The Gmail side of the inbox sync (S18): each watched thread is read without content, every new
- * message in it that the owner's account did not send is read in full, oldest first, and given
+ * message in it that the owner's account did not send is read in full, then given oldest first
  * to the same ingest as AgentMail's mail. False when a read could not finish.
  */
 export async function syncGmailThreads(
@@ -78,7 +78,7 @@ export async function syncGmailThreads(
   // A message this bot stored under its prefixed id is known too (lib/mail/ingest.ts).
   const known = new Set(stored.map((row) => row.id.replace(`${bot.id}:`, "")));
 
-  const fresh: { id: string; at: number }[] = [];
+  const fresh: string[] = [];
   for (const threadId of threads) {
     const thread = await getThread(session.token, threadId);
     // A thread the owner deleted from Gmail has nothing more to read.
@@ -87,13 +87,15 @@ export async function syncGmailThreads(
     for (const message of thread.value.messages) {
       const own = message.labelIds.includes("SENT") || message.labelIds.includes("DRAFT");
       if (own || known.has(message.id)) continue;
-      fresh.push({ id: message.id, at: Number(message.internalDate) });
+      fresh.push(message.id);
     }
   }
-  fresh.sort((a, b) => a.at - b.at);
-  for (const item of fresh) {
-    const full = await getGmailMessage(session.token, item.id, "full");
-    if (!full.ok && full.status === 404) {
+  // The thread read carries no time, so each message is read in full first and its own time
+  // orders them.
+  const full: GmailMessage[] = [];
+  for (const id of fresh) {
+    const read = await getGmailMessage(session.token, id, "full");
+    if (!read.ok && read.status === 404) {
       reportServerLog(
         "gmail sync: a thread message was not found",
         { scope: "mail" },
@@ -101,8 +103,12 @@ export async function syncGmailThreads(
       );
       continue;
     }
-    if (!full.ok) return false;
-    await ingest(bot, toMessage(session.accountId, full.value));
+    if (!read.ok) return false;
+    full.push(read.value);
+  }
+  full.sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+  for (const message of full) {
+    await ingest(bot, toMessage(session.accountId, message));
   }
   return true;
 }

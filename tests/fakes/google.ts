@@ -109,7 +109,9 @@ export function fakeGoogle(options: { now?: () => number } = {}) {
       const id = decodeURIComponent(thread[1]);
       const inThread = [...messages.values()].filter((message) => message.threadId === id);
       if (inThread.length === 0) return json(404, { error: { status: "NOT_FOUND" } });
-      return json(200, { id, messages: inThread.map((message) => view(message, "minimal")) });
+      // Google documents only ids and labels for a thread read in minimal form, so no time here.
+      const minimal = inThread.map(({ id, threadId, labelIds }) => ({ id, threadId, labelIds }));
+      return json(200, { id, messages: minimal });
     }
     const one = /^messages\/([^/]+)$/.exec(path);
     if (method === "GET" && one) {

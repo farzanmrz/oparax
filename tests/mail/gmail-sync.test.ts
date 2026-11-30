@@ -157,6 +157,14 @@ describe("reading replies from Gmail", () => {
     });
   });
 
+  test("two new replies are stored oldest first though the thread read gives no time", async () => {
+    // Added newest first, so the thread lists the later reply before the earlier one.
+    reply({ id: "gm-later", internalDate: String(NOW.getTime() - 600_000) });
+    reply({ id: "gm-earlier", internalDate: String(NOW.getTime() - 7200_000) });
+    expect(await syncBotInbox(db.find("bots", BOT) as never)).toBe(true);
+    expect(db.rows("inbound_messages").map((row) => row.id)).toEqual(["gm-earlier", "gm-later"]);
+  });
+
   test("only the bot's own watched threads are read, and the mailbox is never listed", async () => {
     reply();
     google.add({ id: "gm-other", threadId: "gt-other", headers: { From: "boss@work.com" } });

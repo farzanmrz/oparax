@@ -78,10 +78,10 @@ const threadSchema = z
     messages: z
       .array(
         z
+          // Google documents only ids and labels for a thread read in minimal form: no time.
           .object({
             id: z.string().min(1).max(1000),
             labelIds: z.array(z.string().max(200)).default([]),
-            internalDate: z.string().regex(/^\d{1,16}$/),
           })
           .loose(),
       )
