@@ -34,8 +34,10 @@ const START_CLAIM_SECONDS = 360;
 const START_MIN_MS = 120_000;
 
 // The computer reaches the public web only: never this platform's private, loopback or link-local
-// ranges. The browser's own navigation policy (runtime/driver.ts) refuses the same hosts.
-const NETWORK_POLICY: NetworkPolicy = {
+// ranges. The browser's own navigation policy (runtime/driver.ts) refuses the same hosts, and is
+// the only guard for IPv6: Vercel accepts IPv4 ranges here and answers 400 "Invalid CIDR" to any
+// IPv6 range, which made every computer fail to start (measured November 30, 2026).
+export const NETWORK_POLICY: NetworkPolicy = {
   allow: ["*"],
   subnets: {
     deny: [
@@ -46,9 +48,6 @@ const NETWORK_POLICY: NetworkPolicy = {
       "127.0.0.0/8",
       "169.254.0.0/16",
       "0.0.0.0/8",
-      "fc00::/7",
-      "fe80::/10",
-      "::1/128",
     ],
   },
 };
