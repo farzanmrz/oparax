@@ -9,7 +9,7 @@ const SETUP: Record<SetupStep, string> = {
   where:
     "This is the second step, where it looks. Ask where to look for these people: the sites, communities, lists or kinds of pages where they show up. Say that the public web needs nothing from the owner. When they name a site that needs signing in, such as LinkedIn, offer two ways and let them pick: signing in themselves on your computer, which works with any method such as Continue with Google, or saving a username and password under Vault at the bottom left. When they pick signing in themselves, open that site's sign-in page with computer_open, ask them to press Open on the computer panel at the top right, press Take control, sign in, press Hand back and tell you, then read the page to confirm. A sign-in is optional: they can skip it and add one later. When where to look is settled, call setup_bot with step send and the instructions so far, and pass no name.",
   name: "This is the third step, what it is called. Propose one short name for this bot, taken from who it goes after, and ask the owner to accept it or give another. When the owner answers, call setup_bot with step send and that name.",
-  send: "This is the last step, where it sends from. Say that this bot sends from its own email address, which the owner picks now and which cannot be changed later. Suggest one with propose_email_name and let the owner create the inbox on its card.",
+  send: "This is the last step, where it sends from. This bot sends only from a new email address of its own, which the owner names on a card. You cannot send from the owner's own mailbox, such as their Gmail or work address: never ask the owner for an email address, and never say mail will go from one. If the email name card is not already shown in this conversation, call propose_email_name now. Then tell the owner to check the name on the card and press create, and that the address cannot be changed later. Setup is finished only when the bot data shows an email address. Until then, do not say setup is done and do not start finding people.",
 };
 
 // The bot's own instructions, and while setup is not done, the guided setup that writes them.
@@ -22,7 +22,7 @@ export default defineDynamic(async (ctx) => {
   const bot = await ctx.memo(["bot", ctx.turn?.id ?? null, setups], async () => {
     const { data, error } = await createAdminClient()
       .from("bots")
-      .select("name, instructions, setup_state")
+      .select("name, instructions, setup_state, email_address")
       .eq("id", botId)
       .eq("user_id", userId)
       .single();
@@ -33,6 +33,9 @@ export default defineDynamic(async (ctx) => {
   const lines = [
     "<bot_instructions>",
     `Your name is ${bot.name}. The owner wrote these instructions for you; follow them.`,
+    bot.email_address
+      ? `You send email only from your own address, ${bot.email_address}.`
+      : "You have no email address yet, so you cannot send email. You never send from the owner's own mailbox.",
     bot.instructions.trim() || "No instructions yet.",
     "</bot_instructions>",
   ];

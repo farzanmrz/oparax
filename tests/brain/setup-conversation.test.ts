@@ -164,3 +164,49 @@ describe("signing a bot in to a site", () => {
     expect(text).toContain("Take control");
   });
 });
+
+describe("the last setup step, where it sends from", () => {
+  test("saving the name shows the email name card without waiting on the model", async () => {
+    bot({ setup_state: "send" });
+    const answer = (await (resolve(setupModule) as Tool).execute(
+      { step: "send", name: "Mango sourcing" },
+      {},
+    )) as { card: string; suggested: string; text: string };
+    expect(answer.card).toBe("email_name");
+    expect(answer.suggested).toBe("mango-sourcing");
+    expect(answer.text).toContain("do not ask the owner for an email address");
+  });
+
+  test("a name that makes no usable email name falls back to a plain one", async () => {
+    bot({ setup_state: "send" });
+    const answer = (await (resolve(setupModule) as Tool).execute(
+      { step: "send", name: "!!" },
+      {},
+    )) as { suggested: string };
+    expect(answer.suggested).toBe("sales");
+  });
+
+  test("a bot that already has its address gets no second card", async () => {
+    bot({ setup_state: "send", email_address: "mango@agentmail.to" });
+    const answer = (await (resolve(setupModule) as Tool).execute(
+      { step: "send", name: "Mango sourcing" },
+      {},
+    )) as { card?: string };
+    expect(answer.card).toBeUndefined();
+  });
+
+  test("the bot is told it cannot send from the owner's own mailbox or call setup done early", async () => {
+    bot({ setup_state: "send", name: "Mango sourcing" });
+    const text = JSON.stringify(await resolve(botModule, turnContext()));
+    expect(text).toContain("You cannot send from the owner's own mailbox");
+    expect(text).toContain("never ask the owner for an email address");
+    expect(text).toContain("do not say setup is done");
+    expect(text).toContain("You have no email address yet");
+  });
+
+  test("a bot with an inbox is told its own address", async () => {
+    bot({ setup_state: "done", name: "Mango sourcing", email_address: "mango@agentmail.to" });
+    const text = JSON.stringify(await resolve(botModule, turnContext()));
+    expect(text).toContain("only from your own address, mango@agentmail.to");
+  });
+});

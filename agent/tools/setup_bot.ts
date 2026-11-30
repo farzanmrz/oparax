@@ -3,6 +3,19 @@ import { z } from "zod";
 import { botOf, modeOf } from "@/lib/agent/ctx";
 import { botInstructionsSchema, botNameSchema, setupBot } from "@/lib/bots/write";
 import { INSTRUCTIONS_MAX } from "@/lib/limits";
+import { EMAIL_LOCAL_MAX, emailLocalSchema } from "@/lib/mail/inbox";
+
+/** An email name to put on the card, made from the bot's name; the owner can change it there. */
+function emailNameFrom(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^[^a-z]+/, "")
+    .slice(0, EMAIL_LOCAL_MAX)
+    .replace(/-+$/, "");
+  const parsed = emailLocalSchema.safeParse(slug);
+  return parsed.success ? parsed.data : "sales";
+}
 
 const setupBotTool = defineTool({
   description: [
@@ -39,11 +52,21 @@ const setupBotTool = defineTool({
       return "REFUSED: this bot's setup is already done. Change its instructions with the owner on the Instructions panel instead.";
     }
     const { setupState } = await setupBot(bot, input);
-    return {
-      text: early
-        ? `Saved. The setup step is now ${setupState}. The name was not saved: propose it to the owner at the naming step.`
-        : `Saved. The setup step is now ${setupState}.`,
-    };
+    if (early) {
+      return {
+        text: `Saved. The setup step is now ${setupState}. The name was not saved: propose it to the owner at the naming step.`,
+      };
+    }
+    // The name was the third step, so the last one starts here: the email name card is shown by
+    // this result itself, and does not wait on the model to ask for it.
+    if (input.name !== undefined && setupState === "send" && !bot.email_address) {
+      return {
+        card: "email_name",
+        suggested: emailNameFrom(input.name),
+        text: "Saved. The setup step is now send, and the email name card is shown. Tell the owner this bot sends from its own new address, that they can change the name on the card and press create, and that it cannot be changed later. Do not call propose_email_name again, and do not ask the owner for an email address.",
+      };
+    }
+    return { text: `Saved. The setup step is now ${setupState}.` };
   },
 });
 
