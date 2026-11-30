@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 
-function host(url: string): string {
+export function host(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
   } catch {
@@ -24,22 +24,19 @@ function host(url: string): string {
   }
 }
 
-function initials(name: string): string {
+export function initials(name: string): string {
   const words = name.split(/\s+/).filter(Boolean);
   return ((words[0]?.[0] ?? "") + (words[1]?.[0] ?? "")).toUpperCase();
 }
 
-/** A person the bot found, with the quote from the page that supports it (S9, S16). */
-export function PersonCard({ personId }: { readonly personId: string }) {
+/** Save, Skip and Write the first email for one person, shared by the card and the People panel. */
+export function usePersonActions(personId: string) {
   const { state, refresh, say, held } = useChatCards();
   const [pending, setPending] = useState<"save" | "skip" | "write" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const person = state.people.find((row) => row.id === personId);
-  if (!person) return null;
-
-  const hasEmail = state.emails.some(
-    (email) => email.personId === personId && email.kind === "first",
-  );
+  const person = state.people.find((row) => row.id === personId) ?? null;
+  const firstEmail =
+    state.emails.find((email) => email.personId === personId && email.kind === "first") ?? null;
   const base = `/api/bots/${state.bot.id}/people/${personId}`;
 
   async function decide(action: "save" | "skip") {
@@ -56,6 +53,16 @@ export function PersonCard({ personId }: { readonly personId: string }) {
     await say(`I saved the person with id ${personId}.`);
     setPending(null);
   }
+
+  return { person, firstEmail, pending, error, held, decide, writeFirst };
+}
+
+/** A person the bot found, with the quote from the page that supports it (S9, S16). */
+export function PersonCard({ personId }: { readonly personId: string }) {
+  const { person, firstEmail, pending, error, held, decide, writeFirst } =
+    usePersonActions(personId);
+  if (!person) return null;
+  const hasEmail = firstEmail !== null;
 
   return (
     <Card className="gap-3 border-line bg-[var(--window)] py-4 shadow-[var(--card-shadow),var(--top-light)]">

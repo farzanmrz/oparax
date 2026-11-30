@@ -9,6 +9,7 @@ import { ComputerPanel } from "@/components/chat/computer-panel";
 import { ChatConversation, ChatSession } from "@/components/chat/conversation";
 import { chat, newBot, panel, setupSteps } from "@/components/chat/copy";
 import { ChatCardsContext, useBotState, useChatCards, useOpenHooks } from "@/components/chat/hooks";
+import { PeoplePanel } from "@/components/chat/people-panel";
 import { Tray } from "@/components/chat/tray";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -85,6 +86,7 @@ export function BotChat({
         >
           <ComputerPanel />
           <InstructionsSummary onEdit={() => setEditing(true)} />
+          <PeoplePanel />
         </aside>
       </div>
       <InstructionsPanel open={editing} onOpenChange={setEditing} />

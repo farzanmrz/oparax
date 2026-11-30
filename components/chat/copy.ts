@@ -185,4 +185,16 @@ export const panel = {
   asks: "Asks before sending",
   sendsAlone: "Sends on its own",
   preview: "The bot's computer screen",
+  people: "People",
+  toReview: "To review",
+  savedPeople: "Saved",
+  noPeople: "No one yet. People the bot finds wait here for you to save or skip.",
+  // A saved person's first email, in the panel's words.
+  emailStatus: {
+    draft: "Draft waiting for your OK",
+    sending: "Sending",
+    sent: "First email sent",
+    failed: "Email failed",
+    unconfirmed: "Checking delivery",
+  } as Record<string, string>,
 } as const;
