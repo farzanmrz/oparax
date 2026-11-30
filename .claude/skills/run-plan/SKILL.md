@@ -22,6 +22,7 @@ python3 .claude/scripts/run-plan.py start --issue <N>
 python3 .claude/scripts/run-plan.py status --issue <N>
 python3 .claude/scripts/run-plan.py stop --issue <N>
 python3 .claude/scripts/run-plan.py resume --issue <N>
+python3 .claude/scripts/run-plan.py retry --issue <N>
 ```
 
 Show the result plainly and stop. Do not launch jobs, switch branches or poll: the detached script continues after this session closes and notifies the owner when it ends. `status` prints one line per component and the whole-branch check, and after the run ends the summary of built work, parked questions, blockers and what to walk. `start --component-review lanes` adds a full review per component; the default is build and typecheck per component and one whole-branch review (owner, September 28).

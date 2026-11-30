@@ -1,5 +1,7 @@
 // PostHog initializes and records on every page from the first load. Auth pages record too, but
 // every auth URL is reduced to its origin and path, and hidden inputs never enter the replay.
+// Anything marked `ph-no-capture` (the bot's computer view, every login, password and key field)
+// is blocked from the replay entirely.
 //
 // Product text and ordinary inputs stay visible by owner decision. Passwords are masked, while
 // network bodies and headers are never captured.
@@ -141,7 +143,7 @@ export function initPostHog(): void {
     },
     persistence: "localStorage",
     session_recording: {
-      blockSelector: 'input[type="hidden"]',
+      blockSelector: 'input[type="hidden"], .ph-no-capture',
       // Keep rrweb events as plain arrays so before_send can defensively scrub replay URLs.
       compress_events: false,
       maskAllInputs: false,

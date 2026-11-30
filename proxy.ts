@@ -14,7 +14,9 @@ export const config = {
      * - _next/image (image optimization files)
      * - favicon.ico (favicon file)
      * - public image files (svg, png, jpg, etc.)
+     * - Eve's routes, the scheduled jobs, the open hooks and the mail webhook: none needs the
+     *   session refreshed here (a route handler's own Supabase client can refresh and set cookies)
      */
-    "/((?!_next/static|_next/image|favicon.ico|opengraph-image|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|opengraph-image|eve/|api/jobs/|api/hooks/|api/mail/webhook|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

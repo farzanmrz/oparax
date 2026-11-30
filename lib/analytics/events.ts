@@ -3,81 +3,46 @@ import "server-only";
 import { waitUntil } from "@vercel/functions";
 import { getPostHogServerClient } from "@/lib/observability/posthog-server";
 
-export type EventName =
-  | "agent_build_requested"
-  | "signed_in"
-  | "x_balance_read"
-  | "agent_build_started"
-  | "agent_built"
-  | "agent_build_failed"
-  | "build_refused"
-  | "trial_started"
-  | "bot_connected"
-  | "bot_paused"
-  | "bot_stopped"
-  | "story_alerted"
-  | "delivery_held"
-  | "paywall_shown"
-  | "checkout_started"
-  | "payment_succeeded"
-  | "payment_failed"
-  | "subscription_cancelled"
-  | "signin_link_sent"
-  | "source_added"
-  | "source_removed"
-  | "source_no_filter_changed"
-  | "account_watch_changed"
-  | "alert_hour_changed"
-  | "digest_switched"
-  | "repo_followed"
-  | "contact_sent"
-  | "spend_recorded"
-  | "source_paused"
-  | "run_completed"
-  | "run_failed"
-  | "run_skipped";
+type None = Record<string, never>;
+type EmailKind = "first" | "follow_up" | "reply";
 
-type BuildRefusedReason =
-  | "signed_out"
-  | "handle_required"
-  | "invalid_handle"
-  | "invalid_request"
-  | "beat_required"
-  | "beat_too_long"
-  | "x_identity_invalid"
-  | "reserved_handle"
-  | "bot"
-  | "kill_switch"
-  | "credits"
-  | "budget"
-  | "build_unavailable"
-  | "profile_not_found"
-  | "profile_unavailable"
-  | "identity_mismatch"
-  | "ownership_conflict"
-  | "handle_conflict";
+// The whole event vocabulary (shared.md section 4). No property carries email text, an address,
+// a name, page text, a password or a key.
+type EventProps = {
+  signed_in: { method: "password" | "oauth" | "email_link" };
+  signed_out: None;
+  memory_saved: { source: "typed" | "website" };
+  bot_created: None;
+  bot_deleted: None;
+  instructions_changed: None;
+  trust_changed: { trust: "ask" | "auto" };
+  skill_saved: None;
+  skill_removed: None;
+  person_shown: None;
+  person_saved: None;
+  person_skipped: None;
+  email_drafted: { kind: EmailKind };
+  email_sent: { kind: EmailKind; by: "owner" | "bot" };
+  email_failed: None;
+  reply_received: None;
+  follow_up_cancelled: { reason: "reply" | "bounce" | "discarded" | "failed" };
+  computer_started: None;
+  control_changed: { driver: "owner" | "bot" };
+  login_saved: { change: "added" | "replaced" | "deleted" };
+  login_decided: { decision: "once" | "always" | "deny" };
+  lookup_decided: { decision: "allow" | "deny" };
+  rocketreach_changed: { state: "none" | "connected" | "invalid" };
+  gmail_changed: { state: "connected" | "reconnect" | "disconnected" };
+  cap_reached: { limit: "spend" | "emails" | "linkedin" | "bots" };
+};
 
-export function track(
-  event: "signed_in",
-  props: { method: "password" | "oauth" | "email_link" },
+export type EventName = keyof EventProps;
+
+export function track<E extends EventName>(
+  event: E,
+  props: EventProps[E],
   distinctId: string,
-): void;
-export function track(
-  event: "build_refused",
-  props: { reason: BuildRefusedReason },
-  distinctId: string,
-): void;
-export function track(
-  event: "trial_started",
-  props: { monitor_id: string; trigger: "build_completed" },
-  distinctId: string,
-): void;
-export function track(
-  event: Exclude<EventName, "signed_in" | "build_refused" | "trial_started">,
-  props: Record<string, unknown>,
-  distinctId: string,
-): void;
-export function track(event: EventName, props: Record<string, unknown>, distinctId: string): void {
+): void {
   try {
     const client = getPostHogServerClient();
     if (!client) return;

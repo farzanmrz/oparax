@@ -1,64 +1,35 @@
 import Link from "next/link";
-import { LandingCta } from "@/components/landing/landing-cta";
-import { SignOutButton } from "@/components/landing/sign-out-button";
 import { OparaxMark } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { Button } from "@/components/ui/button";
 import { landingContent } from "@/lib/landing/content";
 
-export function SiteHeader({ signedIn }: { readonly signedIn: boolean }) {
-  const sections = landingContent.navigation.sections;
+const copy = landingContent.navigation;
+
+/** The visitor header: the mark home, Log in, Sign up (left out where the page holds the sign-up
+ * card) and the appearance switch. A signed-in visitor who presses Log in lands on their bots. */
+export function SiteHeader({ signUp = true }: { readonly signUp?: boolean }) {
   return (
-    <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur-sm">
-      <div className="mx-auto flex min-h-14 w-[min(90%,1800px)] items-center justify-between gap-3">
-        <div className="flex items-center gap-6">
-          <Link
-            href="/"
-            className="inline-flex min-h-11 items-center gap-2 rounded-md text-[15px] font-medium tracking-[-0.01em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <OparaxMark className="size-5" />
-            {landingContent.brand}
-          </Link>
-          <nav
-            aria-label={landingContent.navigation.sectionsLabel}
-            className="hidden desk:flex desk:items-center desk:gap-5"
-          >
-            {sections.map((section) => (
-              <Link
-                key={section.href}
-                href={section.href}
-                className="inline-flex min-h-8 items-center rounded-md text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              >
-                {section.label}
-              </Link>
-            ))}
-          </nav>
-        </div>
-        <div className="flex shrink-0 items-center gap-1 desk:gap-2">
-          <ThemeToggle />
-          {signedIn ? (
-            <SignOutButton />
-          ) : (
-            <>
-              <LandingCta cta="log_in" placement="header" />
-              <LandingCta cta="sign_up" placement="header" />
-            </>
-          )}
-        </div>
+    <header className="relative z-20">
+      <div className="flex h-16 items-center gap-2 px-6 desk:px-12">
+        <Link
+          href="/"
+          aria-label={copy.home}
+          className="mr-auto inline-flex min-h-11 items-center gap-2 rounded-md text-[16px] font-semibold tracking-[-0.01em] text-t1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          <OparaxMark className="size-[18px]" />
+          {landingContent.brand}
+        </Link>
+        <Button asChild variant="ghost" className="h-11 px-3 text-[14px] text-t1 desk:h-8">
+          <Link href="/login">{copy.logIn}</Link>
+        </Button>
+        {signUp ? (
+          <Button asChild className="h-11 px-3 text-[14px] desk:h-8">
+            <Link href="/signup">{copy.signUp}</Link>
+          </Button>
+        ) : null}
+        <ThemeToggle className="border border-line-strong desk:size-8" />
       </div>
-      <nav
-        aria-label={landingContent.navigation.sectionsLabel}
-        className="mx-auto flex w-[min(90%,1800px)] items-center justify-center gap-6 border-t border-border/70 desk:hidden"
-      >
-        {sections.map((section) => (
-          <Link
-            key={section.href}
-            href={section.href}
-            className="inline-flex min-h-11 items-center rounded-md text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            {section.label}
-          </Link>
-        ))}
-      </nav>
     </header>
   );
 }

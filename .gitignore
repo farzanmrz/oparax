@@ -10,6 +10,10 @@ out/
 next-env.d.ts
 *.tsbuildinfo
 
+# eve build output (eve build, and withEve during next dev and next build)
+.eve/
+.output/
+
 # Env, secrets never enter git
 .env
 .env.*

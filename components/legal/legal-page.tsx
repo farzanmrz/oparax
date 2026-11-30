@@ -3,16 +3,10 @@ import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { type LegalDocument, legalContent } from "@/lib/legal/content";
 
-export function LegalPage({
-  document,
-  signedIn,
-}: {
-  readonly document: LegalDocument;
-  readonly signedIn: boolean;
-}) {
+export function LegalPage({ document }: { readonly document: LegalDocument }) {
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground">
-      <SiteHeader signedIn={signedIn} />
+      <SiteHeader />
       <main className="mx-auto w-[min(90%,1800px)] flex-1 pt-12 pb-20">
         <h1 className="font-heading text-[34px] leading-tight font-normal tracking-[-0.02em] desk:text-[42px]">
           {document.title}

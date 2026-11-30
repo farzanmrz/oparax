@@ -1,4 +1,5 @@
 import { withBotId } from "botid/next/config";
+import { withEve } from "eve/next";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
@@ -6,19 +7,13 @@ const nextConfig: NextConfig = {
   experimental: {
     optimizePackageImports: ["radix-ui"],
   },
-  // X serves post photos and video freeze frames from this host; the onboarding page shows them.
-  images: {
-    remotePatterns: [{ protocol: "https", hostname: "pbs.twimg.com" }],
-  },
-  async redirects() {
-    return [
-      { source: "/agents", destination: "/", permanent: true },
-      { source: "/agents/:path*", destination: "/", permanent: true },
-    ];
-  },
+  // The bot's computer runs on Vercel Sandbox; origin/main:next.config.mjs transpiles the SDK and
+  // the two packages it ships untranspiled, and runs that way in production.
+  transpilePackages: ["@vercel/sandbox", "@vercel/drives", "@workflow/serde"],
   outputFileTracingIncludes: {
     "/opengraph-image": ["./assets/fonts/*.ttf"],
   },
 };
 
-export default withBotId(nextConfig);
+// withEve serves the agent in agent/ under /eve/v1/ on this same origin, beside the pages.
+export default withEve(withBotId(nextConfig));

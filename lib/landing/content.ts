@@ -1,141 +1,134 @@
+// Every fixed string on the landing page, the visitor header and footer, the contact dialog and
+// the sharing metadata. The fan's objects are fixed sample content, not a live result.
+
 const brand = "Oparax";
-
-export const landingCtas = {
-  sign_up: { label: "Sign Up", destination: "/signup" },
-  log_in: { label: "Log In", destination: "/login" },
-  setup: { label: "Finish setting up your agent", destination: "/onboarding" },
-  open_agent: { label: "Open your agent" },
-} as const;
-
-export type LandingCtaName = keyof typeof landingCtas;
-export type LandingCtaPlacement = "header" | "hero" | "pricing";
+const headline = "Sales bots that find, write and follow up.";
+const description =
+  "Give a bot one target. It finds the right person, drafts the first email and asks you before anything is sent.";
 
 export const landingContent = {
   brand,
+  headline,
+  description,
   navigation: {
     skipToContent: "Skip to content",
-    sectionsLabel: "Sections",
-    sections: [
-      { label: "Product", href: "/#product" },
-      { label: "Pricing", href: "/#pricing" },
-      { label: "Roadmap", href: "/#roadmap" },
-    ],
-    logOut: "Log Out",
+    home: "Oparax home",
+    logIn: "Log in",
+    signUp: "Sign up",
+    logOut: "Log out",
     pending: "Signing out",
     error: "Could not sign out. Try again.",
   },
-  hero: {
-    headline: "Oparax turns the news you follow into sourced stories.",
-    description:
-      "Pick what you follow. Oparax watches the sites, feeds and X accounts around it, groups related reports into one story with its sources attached, and can alert you on X.",
-    trial: "Free for a week once your agent is ready.",
-  },
-  scene: {
-    label: "Three NASA reports become one sourced story and a message on X",
-    sources: "Your sources",
-    engine: "Oparax",
-    delivered: "Your story, delivered",
-    caption:
-      "Historical example from October 14, 2024. The story and the message are a preview, not a live result.",
-    fromReports: "From reports to a story",
-    interestLabel: "What you care about",
-    interest: "Space missions, ocean worlds and what we learn along the way.",
-    decisions: [
-      { title: "Matches your interest", detail: "Europa is an ocean world." },
-      { title: "One event, one story", detail: "Three reports describe the same launch." },
-      {
-        title: "Sources stay attached",
-        detail: "The release, the post and the update stay beside the facts.",
-      },
-    ],
-    result: "Three reports, one clear story",
-    dm: {
-      conversationLabel: "X conversation, preview only",
-      back: "Back to messages",
-      info: "Conversation information",
-      composer: "Start a new message",
-      composerLabel: "Message composer, preview only",
-      send: "Send message",
+  fan: {
+    label: "Sample of a sales bot at work",
+    person: {
+      initials: "ME",
+      name: "Maya Ellis",
+      role: "Footwear Materials Buyer",
+      company: "Wrenfield Footwear",
+      status: "Saved",
+      source: "Website",
+      quote: "Maya Ellis, our Footwear Materials Buyer, selects leather for the UK design studio.",
+    },
+    computer: {
+      title: "Computer",
+      place: "On LinkedIn",
+      takeOver: "Take over",
+      address: "linkedin.com/sales/search/people",
+      heading: "Materials buyers · Wrenfield Footwear",
+      rows: [
+        { initials: "ME", name: "Maya Ellis", detail: "Footwear Materials Buyer", picked: true },
+        {
+          initials: "SL",
+          name: "Studio lead",
+          detail: "Collections and range planning",
+          picked: false,
+        },
+        {
+          initials: "SC",
+          name: "Sourcing coordinator",
+          detail: "Supplier onboarding",
+          picked: false,
+        },
+      ],
+    },
+    bot: { initials: "FS", name: "Footwear sourcing", status: "Waiting for your OK" },
+    email: {
+      title: "Email draft",
+      status: "Needs your OK",
+      fromLabel: "From",
+      toLabel: "To",
+      subjectLabel: "Subject",
+      from: "footwear-sourcing@agentmail.to",
+      to: "Maya Ellis",
+      subject: "Leather samples for the UK design studio",
+      body: "Hi Maya, would it be useful to review a small set of leather swatches for an upcoming footwear collection? I can send specifications for the finishes your studio is exploring.",
+      send: "Send",
+      alwaysAllow: "Always allow",
+      edit: "Edit",
+      discard: "Discard",
+    },
+    followUp: {
+      title: "Follow-up",
+      when: "In 3 days",
+      steps: [
+        { state: "done", title: "First email sent", detail: "Monday, from the bot's own inbox" },
+        {
+          state: "next",
+          title: "One follow-up if no reply",
+          detail: "Thursday, waits for your OK",
+        },
+        { state: "later", title: "A reply stops it", detail: "The reply shows in the chat" },
+      ],
     },
   },
-  platforms: {
-    title: "What Oparax watches, and where it can reach you",
-    worksToday: "Works today",
-    planned: "Planned",
-    today: [
-      { icon: "x", name: "X accounts", detail: "Posts from the accounts you pick" },
-      { icon: "rss", name: "Sites and RSS feeds", detail: "Articles from the sites you follow" },
-      {
-        icon: "github",
-        name: "GitHub discovery digest",
-        detail: "Optional, daily, for tool beats",
-      },
-      {
-        icon: "producthunt",
-        name: "Product Hunt digest",
-        detail: "Optional, daily, for tool beats",
-      },
-      { icon: "x", name: "Alerts on X", detail: "A direct message at your plan's cadence" },
-    ],
-    later: [
-      { icon: "reddit", name: "Reddit", detail: "Community discussions" },
-      { icon: "google", name: "Search", detail: "Search results" },
-      { icon: "mail", name: "Email", detail: "A briefing in your inbox" },
-      { icon: "slack", name: "Slack", detail: "Updates in your workspace" },
-      { icon: "message", name: "Text", detail: "Stories on your phone" },
-    ],
-    note: "Planned additions are not available today; release dates are not set.",
-  },
-  pricing: {
-    title: "Pick your pace",
-    intro:
-      "Every plan includes your story feed and unlimited sites and feeds. Choose how much of X to watch and how often to hear from us.",
-    comparison: "Compare Oparax plans",
-    period: "a month",
-    rows: {
-      posts: "Watched X posts a month",
-      alerts: "Alerts on X",
-      sites: "Sites and RSS feeds",
-      stories: "Stories with original sources",
-      github: "GitHub discovery digest",
-      productHunt: "Product Hunt digest",
-      unlimited: "Unlimited",
-      included: "Included",
-      optionalDaily: "Optional, daily",
+  shell: {
+    rail: "Bots and settings",
+    openRail: "Open bots",
+    bots: "Bots",
+    newBot: "New bot",
+    creating: "Creating a bot",
+    // shared.md section 5, code botLimit.
+    botLimit: "All 3 bot places are in use. Deleting a bot frees one.",
+    createFailed: "The bot could not be created. Try again.",
+    waiting: "Waiting for your OK",
+    connectApps: "Connect apps",
+    skills: "Skills",
+    vault: "Vault",
+    settings: "Settings",
+    empty: {
+      title: "No bots yet",
+      description:
+        "A bot takes one target, finds the right person, drafts the first email and asks you before anything is sent.",
     },
-    note: "Your free week starts when your agent is ready and includes 300 watched X posts. Choose a plan on your agent's page when the week ends.",
-    // Selling prices, watched-post pools and alert cadences: docs/references/cogs.md section 6.
-    tiers: [
-      {
-        name: "Hobby",
-        price: "$5",
-        pool: "100 watched X posts a month",
-        cadence: "Daily alerts on X.",
-        postsPerMonth: "100",
-        alertCadence: "Daily",
-      },
-      {
-        name: "Creator",
-        price: "$30",
-        pool: "3,000 watched X posts a month",
-        cadence: "Daily alerts on X.",
-        postsPerMonth: "3,000",
-        alertCadence: "Daily",
-      },
-      {
-        name: "Wire",
-        price: "$99",
-        pool: "4,000 watched X posts a month",
-        cadence: "Alerts every 15 minutes when there is news.",
-        postsPerMonth: "4,000",
-        alertCadence: "Every 15 minutes when there is news",
-      },
-    ],
   },
-  motion: {
-    pause: "Pause background motion",
-    resume: "Resume background motion",
-    reduced: "Background motion follows your reduced motion setting",
+  settings: {
+    title: "Settings",
+    description: "What every bot knows about your business, and how Oparax looks.",
+    memoryLegend: "Your business",
+    fields: {
+      sells: {
+        label: "What you sell",
+        placeholder: "Leather swatches and finishes for footwear brands.",
+      },
+      buyers: {
+        label: "Who buys it",
+        placeholder: "Materials buyers at footwear brands in the UK.",
+      },
+      proof: { label: "Proof", placeholder: "Brands you supply, results, certifications." },
+      voice: { label: "Your voice", placeholder: "Short, direct, no hype." },
+    },
+    appearance: "Appearance",
+    light: "Light",
+    dark: "Dark",
+    save: "Save",
+    saving: "Saving",
+    saved: "Saved",
+    // shared.md section 5, code stale.
+    stale: "This changed in another tab. Here is the latest version.",
+    invalid:
+      "Remove anything that looks like a key or password, and keep each field within its limit.",
+    failed: "Could not save. Try again.",
   },
   footer: {
     label: "Legal and contact",
@@ -145,10 +138,9 @@ export const landingContent = {
     ],
   },
   contact: {
-    trigger: "Contact",
+    trigger: "support@oparax.ai",
     title: "Contact Us",
-    description:
-      "Email us with what you think of Oparax, what you want it to watch, or what went wrong. We reply by email.",
+    description: "Email us with what you think of Oparax or what went wrong. We reply by email.",
     address: "support@oparax.ai",
     subject: "Oparax",
     mailApp: "Open your mail app",
@@ -157,11 +149,10 @@ export const landingContent = {
     copied: "Copied",
   },
   sharing: {
-    title: "Oparax",
-    headline: "Your beat, watched for you",
-    description:
-      "Oparax watches the internet, GitHub and Product Hunt for your beat, and alerts you on X.",
-    alt: "Oparax. Your beat, watched for you.",
+    title: brand,
+    headline,
+    description,
+    alt: `${brand}. ${headline}`,
     domain: "oparax.ai",
     origin: "https://oparax.ai",
   },
