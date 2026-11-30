@@ -2,7 +2,6 @@ import "server-only";
 
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { tellBot } from "@/lib/agent/session";
 import { track } from "@/lib/analytics/events";
 import { type OwnedBot, routeBot } from "@/lib/owner";
 import { fail } from "@/lib/people/people";
@@ -46,21 +45,8 @@ export async function decidePerson(
   if (error) fail("decide", error);
   if (data.length !== 1) return { ok: false };
   track(to === "saved" ? "person_saved" : "person_skipped", {}, owned.user.id);
-  if (to === "skipped") return { ok: true, told: false };
-  // A new message would withdraw a pending approval, so the card's button carries on instead (S16).
-  if (Array.isArray(owned.bot.open_interactions) && owned.bot.open_interactions.length > 0) {
-    return { ok: true, told: false };
-  }
-  try {
-    await tellBot(
-      owned.bot,
-      `I saved the person with id ${owned.person.id}.`,
-      `saved:${owned.person.id}`,
-    );
-    return { ok: true, told: true };
-  } catch (error) {
-    // The save stands either way; the card then offers "Write the first email".
-    console.error("people: telling the bot failed", error);
-    return { ok: true, told: false };
-  }
+  // Save only saves (owner, November 30, 2026): it sends the bot nothing, so saving several
+  // people starts no turns and writes nothing in the chat. The first email is asked for with the
+  // card's own "Write the first email" button.
+  return { ok: true, told: false };
 }

@@ -61,12 +61,10 @@ afterEach(() => {
 });
 
 describe("Save and Skip", () => {
-  test("Save moves a shown person to saved and tells the bot once, by the person's id", async () => {
-    expect(await decidePerson(owned(), "saved")).toEqual({ ok: true, told: true });
+  test("Save moves a shown person to saved and tells the bot nothing", async () => {
+    expect(await decidePerson(owned(), "saved")).toEqual({ ok: true, told: false });
     expect(db.find("people", PERSON)?.status).toBe("saved");
-    expect(told()).toEqual([
-      { message: `I saved the person with id ${PERSON}.`, idempotencyKey: `saved:${PERSON}` },
-    ]);
+    expect(told()).toEqual([]);
     expect(track).toHaveBeenCalledWith("person_saved", {}, USER);
   });
 
@@ -85,18 +83,8 @@ describe("Save and Skip", () => {
     expect(told()).toEqual([]);
   });
 
-  test("while the bot waits on an approval it is not told, and the save stands", async () => {
-    const waiting = owned({
-      open_interactions: [{ id: "i-1", kind: "find_email", label: "Lookup" }],
-    });
-    expect(await decidePerson(waiting, "saved")).toEqual({ ok: true, told: false });
-    expect(db.find("people", PERSON)?.status).toBe("saved");
-    expect(told()).toEqual([]);
-  });
-
-  test("when Eve cannot be told the save still stands", async () => {
-    eve.mockResolvedValue(new Response("{}", { status: 500 }));
-    expect(await decidePerson(owned(), "saved")).toEqual({ ok: true, told: false });
-    expect(db.find("people", PERSON)?.status).toBe("saved");
+  test("saving several people in a row starts no bot turns", async () => {
+    await decidePerson(owned(), "saved");
+    expect(eve).not.toHaveBeenCalled();
   });
 });
