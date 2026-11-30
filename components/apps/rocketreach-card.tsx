@@ -91,6 +91,24 @@ export function RocketReachCard({ state }: { readonly state: RocketReachState })
         <p className="text-[13.5px] text-t2">
           {state === "invalid" ? copy.invalidSaved : copy.about}
         </p>
+        {state === "connected" ? null : (
+          <div className="flex flex-col gap-1.5 rounded-lg border border-line p-3">
+            <p className="text-[13px] font-semibold text-t1">{copy.howTitle}</p>
+            <ol className="flex list-decimal flex-col gap-1 pl-5 text-[13px] text-t2">
+              {copy.how.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ol>
+            <a
+              href={copy.link}
+              target="_blank"
+              rel="noreferrer"
+              className="self-start text-[13px] text-[var(--brand)] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              {copy.linkLabel}
+            </a>
+          </div>
+        )}
         <form onSubmit={save} aria-busy={pending !== null}>
           <FieldGroup className="gap-3">
             <Field>

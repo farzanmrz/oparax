@@ -6,9 +6,9 @@ import { INSTRUCTIONS_MAX } from "@/lib/limits";
 
 const setupBotTool = defineTool({
   description: [
-    "Saves what the guided setup has settled: the bot's name, its instructions and the next setup step.",
-    "Use it during a new bot's setup each time the owner settles who to find or where to look.",
-    `Pass step as where after who to find is settled and as send after where to look is settled, with a short name and the instructions written so far as plain rules, at most ${INSTRUCTIONS_MAX} characters.`,
+    "Saves what the guided setup has settled: the bot's instructions, its name and the next setup step.",
+    "Use it during a new bot's setup each time the owner settles who it goes after, where it looks or what it is called.",
+    `Pass step as where after who it goes after is settled and as send after where it looks is settled, each time with the instructions written so far as plain rules, at most ${INSTRUCTIONS_MAX} characters. Pass name only with step send, after the owner has accepted or given a name.`,
     "It returns the setup step the bot is now on.",
   ].join(" "),
   // Plain shapes for the model; the trimming rules run in execute, as the routes run them.
@@ -27,12 +27,23 @@ const setupBotTool = defineTool({
     if (name?.success === false || instructions?.success === false) {
       return "REFUSED: the name must be a short line and the instructions within the limit. Shorten them and call setup_bot again.";
     }
-    const input = { step: raw.step, name: name?.data, instructions: instructions?.data };
+    // The name is the conversation's third step: one passed before where it looks is settled is
+    // not saved, so the owner is still asked.
+    const early = name !== undefined && (raw.step === "where" || bot.setup_state === "who");
+    const input = {
+      step: raw.step,
+      name: early ? undefined : name?.data,
+      instructions: instructions?.data,
+    };
     if (bot.setup_state === "done") {
       return "REFUSED: this bot's setup is already done. Change its instructions with the owner on the Instructions panel instead.";
     }
     const { setupState } = await setupBot(bot, input);
-    return { text: `Saved. The setup step is now ${setupState}.` };
+    return {
+      text: early
+        ? `Saved. The setup step is now ${setupState}. The name was not saved: propose it to the owner at the naming step.`
+        : `Saved. The setup step is now ${setupState}.`,
+    };
   },
 });
 

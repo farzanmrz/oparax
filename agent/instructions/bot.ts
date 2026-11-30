@@ -1,13 +1,15 @@
 import { calls } from "eve/events";
 import { defineDynamic, defineInstructions } from "eve/instructions";
 import { principalOf } from "@/lib/agent/ctx";
+import { type SetupStep, setupStepOf } from "@/lib/bots/setup";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-const SETUP: Record<string, string> = {
-  who: "Ask who the owner wants you to find: the kind of company, the role, and anything that marks a good fit. Ask one short question at a time.",
+const SETUP: Record<SetupStep, string> = {
+  who: "This is the first step, who it goes after. Ask which buyers this bot should go after: the kind of company, the role, and anything that marks a good fit. Use what the account data says the owner sells to make the question concrete. When it is settled, call setup_bot with step where and the instructions so far, and pass no name.",
   where:
-    "Ask where to look for them: the sites, communities, lists or kinds of pages where these people show up.",
-  send: "Settle how to send: suggest an email name with propose_email_name and let the owner create the inbox on its card.",
+    "This is the second step, where it looks. Ask where to look for these people: the sites, communities, lists or kinds of pages where they show up. Say that the public web needs nothing from the owner, and that for a site that needs signing in, such as LinkedIn, they can save a login under Vault at the bottom left and you will ask before using it. When it is settled, call setup_bot with step send and the instructions so far, and pass no name.",
+  name: "This is the third step, what it is called. Propose one short name for this bot, taken from who it goes after, and ask the owner to accept it or give another. When the owner answers, call setup_bot with step send and that name.",
+  send: "This is the last step, where it sends from. Say that this bot sends from its own email address, which the owner picks now and which cannot be changed later. Suggest one with propose_email_name and let the owner create the inbox on its card.",
 };
 
 // The bot's own instructions, and while setup is not done, the guided setup that writes them.
@@ -34,13 +36,14 @@ export default defineDynamic(async (ctx) => {
     bot.instructions.trim() || "No instructions yet.",
     "</bot_instructions>",
   ];
-  const step = SETUP[bot.setup_state];
+  const step = setupStepOf(bot.setup_state, bot.name);
   if (mode === "bot" && step) {
     lines.push(
-      `<setup step="${bot.setup_state}">`,
-      "This bot is new. Set it up with the owner in a short conversation before any other work.",
-      step,
-      "As each answer is settled, call setup_bot with the next step, a short name for the bot once you know who it finds, and the instructions so far written as plain rules in the owner's words.",
+      `<setup step="${step}">`,
+      "This bot is new. Set it up with the owner in a short conversation before any other work. The conversation has four steps, in this order: who it goes after, where it looks, what it is called, and where it sends from.",
+      "The owner sets everything up by talking with you. Never send them to a settings panel to do a step. Ask one short question at a time, and say in a few words which step this is.",
+      SETUP[step],
+      "Write the instructions as plain rules in the owner's words.",
       "</setup>",
     );
   }

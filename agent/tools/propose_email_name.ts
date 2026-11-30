@@ -2,13 +2,14 @@ import { calls } from "eve/events";
 import { defineDynamic, defineTool } from "eve/tools";
 import { z } from "zod";
 import { botOf, principalOf } from "@/lib/agent/ctx";
+import { setupStepOf } from "@/lib/bots/setup";
 import { EMAIL_LOCAL_MAX, EMAIL_LOCAL_MIN, emailLocalSchema } from "@/lib/mail/inbox";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const proposeEmailName = defineTool({
   description: [
     "Shows the owner a card that proposes the email name for this bot's own inbox, which the owner can change and then create.",
-    "Use it once in a new bot's setup, at the how to send step, after who to find and where to look are settled.",
+    "Use it once in a new bot's setup, at the last step, after who it goes after, where it looks and what it is called are settled.",
     `Pass local as the part before the at sign: ${EMAIL_LOCAL_MIN} to ${EMAIL_LOCAL_MAX} lowercase letters, digits, dots or hyphens, starting with a letter, such as the owner's first name.`,
     "It returns that the card is shown; the owner creates the inbox on it, and the address can never be changed afterwards.",
   ].join(" "),
@@ -30,7 +31,7 @@ const proposeEmailName = defineTool({
   },
 });
 
-// Offered only in a bot's chat while its setup is at the how to send step. The read is memoized on
+// Offered only in a bot's chat while its setup is at the last step, where it sends from. The read is memoized on
 // the turn and on its setup_bot calls, so a step setup_bot moves on is seen in the same turn.
 export default defineDynamic(async (ctx) => {
   const principal = principalOf(ctx.session.auth);
@@ -40,12 +41,12 @@ export default defineDynamic(async (ctx) => {
   const step = await ctx.memo(["setup-step", ctx.turn?.id ?? null, setups], async () => {
     const { data, error } = await createAdminClient()
       .from("bots")
-      .select("setup_state")
+      .select("setup_state, name")
       .eq("id", botId)
       .eq("user_id", principal.userId)
       .maybeSingle();
     if (error) throw new Error(`propose_email_name: bot read failed: ${error.message}`);
-    return data?.setup_state ?? null;
+    return data ? setupStepOf(data.setup_state, data.name) : null;
   });
   return step === "send" ? proposeEmailName : null;
 });

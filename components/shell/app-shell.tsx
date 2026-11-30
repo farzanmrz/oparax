@@ -125,11 +125,11 @@ function Rail({ account, bots }: { readonly account: ShellAccount; readonly bots
           <Blocks aria-hidden="true" className="size-4 shrink-0 text-t3" />
           <span className={label}>{copy.connectApps}</span>
         </Link>
-        <Link href="/apps#skills" className={footRow}>
+        <Link href="/skills" className={footRow}>
           <Sparkles aria-hidden="true" className="size-4 shrink-0 text-[var(--brand)]" />
           <span className={label}>{copy.skills}</span>
         </Link>
-        <Link href="/apps#vault" className={footRow}>
+        <Link href="/vault" className={footRow}>
           <Lock aria-hidden="true" className="size-4 shrink-0 text-t3" />
           <span className={label}>{copy.vault}</span>
         </Link>

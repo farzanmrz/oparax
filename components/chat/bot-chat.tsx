@@ -12,11 +12,19 @@ import { ChatCardsContext, useBotState, useChatCards, useOpenHooks } from "@/com
 import { Tray } from "@/components/chat/tray";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { setupStepOf } from "@/lib/bots/setup";
 import type { BotState } from "@/lib/bots/state";
 import { cn } from "@/lib/utils";
 
 /** The middle and right columns of the accepted Roster render for one bot. */
-export function BotChat({ initial }: { readonly initial: BotState }) {
+export function BotChat({
+  initial,
+  sells,
+}: {
+  readonly initial: BotState;
+  /** What the business memory says the owner sells, shown on a new bot's first screen. */
+  readonly sells: string;
+}) {
   useOpenHooks();
   const { state, refresh } = useBotState(initial);
   const [editing, setEditing] = useState(false);
@@ -32,9 +40,12 @@ export function BotChat({ initial }: { readonly initial: BotState }) {
   // so new cards and the computer panel appear as the bot works rather than at the next poll.
   const reread = useCallback(() => refresh(), [refresh]);
 
-  const step = setupSteps.findIndex((item) => item.id === state.bot.setupState);
+  const current = setupStepOf(state.bot.setupState, state.bot.name);
+  const step = setupSteps.findIndex((item) => item.id === current);
   const intro =
-    step >= 0 ? <SetupIntro step={step} onPick={(text) => composer.current?.fill(text)} /> : null;
+    step >= 0 ? (
+      <SetupIntro step={step} sells={sells} onPick={(text) => composer.current?.fill(text)} />
+    ) : null;
 
   return (
     <ChatCardsContext.Provider value={cards}>
@@ -130,12 +141,14 @@ function InstructionsSummary({ onEdit }: { readonly onEdit: () => void }) {
   );
 }
 
-/** The new bot's first screen: what it asks first, two ways to answer, and the three steps. */
+/** The new bot's first screen: what a bot does, what it asks first, and the four steps. */
 function SetupIntro({
   step,
+  sells,
   onPick,
 }: {
   readonly step: number;
+  readonly sells: string;
   readonly onPick: (text: string) => void;
 }) {
   return (
@@ -151,6 +164,11 @@ function SetupIntro({
       </p>
       <h2 className="text-[22px] font-semibold tracking-[-0.015em] text-t1">{newBot.question}</h2>
       <p className="text-[15px] leading-7 text-t2">{newBot.lead}</p>
+      {sells ? (
+        <p className="line-clamp-2 text-[14px] leading-6 text-t2">
+          <span className="font-semibold text-t1">{newBot.sells}:</span> {sells}
+        </p>
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-2">
         {newBot.suggestions.map((item) => (
           <button

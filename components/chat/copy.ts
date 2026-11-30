@@ -91,29 +91,31 @@ export const chat = {
 } as const;
 
 export const setupSteps = [
-  { id: "who", label: "Who to find", hint: "first" },
-  { id: "where", label: "Where to look", hint: "the web, and sites you sign it into" },
-  { id: "send", label: "How to send", hint: "its own inbox, asks you first" },
+  { id: "who", label: "Who it goes after", hint: "first" },
+  { id: "where", label: "Where it looks", hint: "the web, plus LinkedIn if you save a login" },
+  { id: "name", label: "What it's called", hint: "it suggests a name, you can change it" },
+  { id: "send", label: "Where it sends from", hint: "its own email address, which you pick" },
 ] as const;
 
 export const newBot = {
   title: "New bot",
-  question: "Who should I find?",
-  lead: "Name a company, a role or a market and I'll take it from there.",
-  nextSteps: "Then I'll ask",
+  question: "Who should this bot go after?",
+  lead: "A bot goes after one kind of buyer for you. It finds the right people, writes the first email in your voice, and asks you before anything is sent. Start by telling it who to find. You set everything up by answering here.",
+  sells: "You sell",
+  nextSteps: "We'll go through",
   now: "Now",
   done: "Done",
   stepOf: (index: number, total: number, label: string) =>
     `Step ${index} of ${total} · ${label.toLowerCase()}`,
   suggestions: [
     {
-      title: "Research an account",
-      detail: "Find the person who buys at one named company",
+      title: "One company you name",
+      detail: "For example: the footwear buyer at Marks & Spencer",
       text: "Find the person who buys for ",
     },
     {
-      title: "Find buyers in a market",
-      detail: "The right role across a kind of company",
+      title: "A whole market",
+      detail: "For example: sourcing heads at US women's shoe brands",
       text: "Find the people who buy for ",
     },
   ],

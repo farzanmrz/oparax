@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { track } from "@/lib/analytics/events";
+import { NEW_BOT_NAME } from "@/lib/bots/setup";
 import { INSTRUCTIONS_MAX, MAX_BOTS_TOTAL } from "@/lib/limits";
 import { readMemory } from "@/lib/memory/memory";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -71,7 +72,7 @@ export async function createBot(
     .from("bots")
     .insert({
       user_id: userId,
-      name: "New bot",
+      name: NEW_BOT_NAME,
       tone: (count ?? 0) % 2 === 0 ? "teal" : "blue",
       setup_state: "who",
     })

@@ -3,6 +3,7 @@
 import { SlidersHorizontal } from "lucide-react";
 import { newBot, panel, setupSteps } from "@/components/chat/copy";
 import { Button } from "@/components/ui/button";
+import { setupStepOf } from "@/lib/bots/setup";
 
 /** The chat's top bar: the bot's name, or "New bot" with its setup step while it is set up. */
 export function BotHeader({
@@ -14,7 +15,8 @@ export function BotHeader({
   readonly setupState: "who" | "where" | "send" | "done";
   readonly onInstructions: () => void;
 }) {
-  const index = setupSteps.findIndex((step) => step.id === setupState);
+  const current = setupStepOf(setupState, name);
+  const index = setupSteps.findIndex((step) => step.id === current);
   const inSetup = index >= 0;
   return (
     <header className="flex h-16 shrink-0 items-center gap-3 border-b border-line px-4 pl-16 desk:px-6">

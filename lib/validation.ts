@@ -158,7 +158,8 @@ export function safeAuthDestination(value: unknown): string | null {
   if (!safe) return null;
 
   const { pathname } = new URL(safe, "https://oparax.invalid");
-  if (["/bots", "/apps", "/welcome", "/privacy", "/terms"].includes(pathname)) return pathname;
+  if (["/bots", "/apps", "/skills", "/vault", "/welcome", "/privacy", "/terms"].includes(pathname))
+    return pathname;
   const bot = /^\/bots\/([^/]+)(?:\/computer)?$/.exec(pathname);
   return bot && z.uuid().safeParse(bot[1]).success ? pathname : null;
 }

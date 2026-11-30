@@ -19,7 +19,7 @@ export function rocketReachStateOf(value: string | undefined): RocketReachState 
 
 export const apps = {
   title: "Connect apps",
-  description: "Set up once for your account. Every bot can use them.",
+  description: "The services your bots work through. Set up once for your account.",
   agentmail: {
     name: "AgentMail",
     included: "Included with Oparax",
@@ -33,6 +33,15 @@ export const apps = {
     about:
       "When a saved person has no email, a bot can look it up with your key. It asks your OK before every lookup.",
     keyLabel: "API key",
+    // RocketReach has no sign-in connection for other apps, so the owner copies a key across.
+    howTitle: "Where to get the key",
+    how: [
+      "Sign in at rocketreach.co, or create an account there.",
+      "Open Account Settings and press Generate New API Key.",
+      "Copy the key and paste it in the box below.",
+    ],
+    link: "https://rocketreach.co/account",
+    linkLabel: "Open RocketReach account settings",
     connect: "Connect",
     replace: "Replace key",
     disconnect: "Disconnect",
