@@ -17,6 +17,30 @@ import { setupStepOf } from "@/lib/bots/setup";
 import type { BotState } from "@/lib/bots/state";
 import { cn } from "@/lib/utils";
 
+/**
+ * The page's own message for a button press names an id only; the chat shows it in plain words,
+ * live and restored alike. Null for a message the owner typed.
+ */
+export function autoLabelOf(
+  state: Pick<BotState, "people" | "replies">,
+  text: string,
+): string | null {
+  const saved = /^I saved the person with id ([0-9a-f-]{36})\.$/.exec(text);
+  if (saved) {
+    const person = state.people.find((row) => row.id === saved[1]);
+    return person ? chat.writeFirstEmailTo(person.name) : chat.writeFirstEmail;
+  }
+  // Sent by the Draft a reply button on a reply card (components/chat/small-cards.tsx).
+  const answer = /^Draft a reply to the message with id ([0-9a-f-]{36})\.$/.exec(text);
+  if (answer) {
+    const reply = state.replies.find((row) => row.ref === answer[1]);
+    if (!reply) return chat.draftReply;
+    const person = state.people.find((row) => row.id === reply.personId);
+    return chat.draftReplyTo(person?.name ?? reply.from);
+  }
+  return null;
+}
+
 /** The middle and right columns of the accepted Roster render for one bot. */
 export function BotChat({
   initial,
@@ -41,15 +65,9 @@ export function BotChat({
   // so new cards and the computer panel appear as the bot works rather than at the next poll.
   const reread = useCallback(() => refresh(), [refresh]);
 
-  // The page's own message for a button press names an id only; the chat shows it in plain words.
   const autoLabel = useCallback(
-    (text: string) => {
-      const saved = /^I saved the person with id ([0-9a-f-]{36})\.$/.exec(text);
-      if (!saved) return null;
-      const person = state.people.find((row) => row.id === saved[1]);
-      return person ? chat.writeFirstEmailTo(person.name) : chat.writeFirstEmail;
-    },
-    [state.people],
+    (text: string) => autoLabelOf({ people: state.people, replies: state.replies }, text),
+    [state.people, state.replies],
   );
 
   const current = setupStepOf(state.bot.setupState, state.bot.name);

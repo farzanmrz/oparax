@@ -90,6 +90,7 @@ export const chat = {
   tryAgain: "Try again",
   replyFrom: "Reply from",
   draftReply: "Draft a reply",
+  draftReplyTo: (name: string) => `Draft a reply to ${name}.`,
   source: "Source",
   tray: "Waiting for you",
   allowOnce: "Allow once",
