@@ -184,3 +184,34 @@ describe("the page", () => {
     expect(readable(PAGE, "https://acme.com/").text).not.toContain("token");
   });
 });
+
+const MENU = `<html><body><nav><ul>
+  <li><a href="#">Brands</a><ul>
+    <li><a href="oaktrak.php">Oaktrak</a></li>
+    <li><a href="https://shop.example.com/crick">Thomas Crick</a></li>
+  </ul></li>
+  <li><a href="manufacturing.php">Manufacturing</a></li>
+  <li><a href="manufacturing.php#top">Manufacturing again</a></li>
+  <li><a href="/">Home</a></li>
+  <li><a href="mailto:hi@acme.com">Write to us</a></li>
+  <li><a href="http://acme.com/plain">Not secure</a></li>
+  <li><a href="empty.php"> </a></li>
+</ul></nav><p>We make shoes.</p></body></html>`;
+
+describe("the links a fetched page reports", () => {
+  test("each link carries its words, its address and the menu heading it sits under", () => {
+    expect(readable(MENU, "https://acme.com/").links).toEqual([
+      { url: "https://acme.com/oaktrak.php", label: "Oaktrak", under: "Brands" },
+      { url: "https://shop.example.com/crick", label: "Thomas Crick", under: "Brands" },
+      { url: "https://acme.com/manufacturing.php", label: "Manufacturing", under: "" },
+    ]);
+  });
+
+  test("the page itself, a repeat, a wordless link and an address fetch refuses are left out", () => {
+    const urls = readable(MENU, "https://acme.com/").links.map((link) => link.url);
+    expect(urls).not.toContain("https://acme.com/");
+    expect(urls.filter((url) => url.includes("manufacturing"))).toHaveLength(1);
+    expect(urls.some((url) => url.startsWith("mailto:") || url.startsWith("http:"))).toBe(false);
+    expect(urls).not.toContain("https://acme.com/empty.php");
+  });
+});

@@ -14,8 +14,15 @@ const MAX_BYTES = 2_000_000;
 const MAX_REDIRECTS = 4;
 const TIMEOUT_MS = 6_000;
 
+/** A link on a fetched page: where it goes, its words, and the menu heading it sits under. */
+export type PageLink = { url: string; label: string; under: string };
+
+/** The most links one page reports, and the most characters of a link's words. */
+export const MAX_LINKS = 200;
+const LINK_LABEL_CHARS = 80;
+
 export type FetchPublicResult =
-  | { ok: true; finalUrl: string; title: string; text: string }
+  | { ok: true; finalUrl: string; title: string; text: string; links: PageLink[] }
   | {
       ok: false;
       error: "invalid_url" | "blocked_address" | "unavailable" | "too_large" | "unsupported";
@@ -205,10 +212,53 @@ function hop(url: URL, maxBytes: number, signal: AbortSignal): Promise<Hop> {
   });
 }
 
-/** The page's readable text. jsdom runs no scripts and loads no resources unless asked to. */
-export function readable(html: string, url: string): { title: string; text: string } {
+function words(text: string | null | undefined): string {
+  return (text ?? "").replace(/\s+/g, " ").trim().slice(0, LINK_LABEL_CHARS);
+}
+
+/** The words of the menu item a nested link sits under, such as "Brands" above "Oaktrak". */
+function headingOf(anchor: Element): string {
+  const list = anchor.closest("li")?.parentElement;
+  const parent = list?.parentElement?.closest("li");
+  if (!list || !parent) return "";
+  for (const child of Array.from(parent.children)) {
+    if (child.contains(list)) break;
+    const heading = words(child.textContent);
+    if (heading) return heading;
+  }
+  return "";
+}
+
+/**
+ * The page's links to other pages a fetch could read, in page order, each address once. A link
+ * back to the page itself, one with no words, and one fetchPublic would refuse are left out.
+ */
+function pageLinks(document: Document, pageUrl: string): PageLink[] {
+  const seen = new Set<string>();
+  const self = parseTarget(pageUrl);
+  if (self) seen.add(self.toString());
+  const links: PageLink[] = [];
+  for (const anchor of Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+    if (links.length >= MAX_LINKS) break;
+    const target = parseTarget(anchor.href);
+    const label = words(anchor.textContent);
+    if (!target || !label || seen.has(target.toString())) continue;
+    seen.add(target.toString());
+    const under = headingOf(anchor);
+    links.push({ url: target.toString(), label, under: under === label ? "" : under });
+  }
+  return links;
+}
+
+/** The page's readable text and links. jsdom runs no scripts and loads no resources unless asked to. */
+export function readable(
+  html: string,
+  url: string,
+): { title: string; text: string; links: PageLink[] } {
   const dom = new JSDOM(html, { url });
   const document = dom.window.document;
+  // Read before Readability, which rewrites the document it parses.
+  const links = pageLinks(document, url);
   const article = new Readability(document).parse();
   const raw = article?.textContent || document.body?.textContent || "";
   dom.window.close();
@@ -219,10 +269,11 @@ export function readable(html: string, url: string): { title: string; text: stri
       .replace(/\s*\n\s*/g, "\n")
       .replace(/\n{3,}/g, "\n\n")
       .trim(),
+    links,
   };
 }
 
-/** Fetches one public https page and returns its readable text (shared.md S15). */
+/** Fetches one public https page and returns its readable text and links (shared.md S15). */
 export async function fetchPublic(
   rawUrl: string,
   { maxBytes = MAX_BYTES }: { maxBytes?: number } = {},
@@ -234,8 +285,8 @@ export async function fetchPublic(
     const result = await hop(url, Math.min(maxBytes, MAX_BYTES), signal);
     if (result.kind === "error") return { ok: false, error: result.error };
     if (result.kind === "page") {
-      const { title, text } = readable(result.html, result.url.toString());
-      return { ok: true, finalUrl: result.url.toString(), title, text };
+      const { title, text, links } = readable(result.html, result.url.toString());
+      return { ok: true, finalUrl: result.url.toString(), title, text, links };
     }
     if (redirects >= MAX_REDIRECTS) return { ok: false, error: "unavailable" };
     // Each hop is checked again, as the first one was.
