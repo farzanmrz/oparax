@@ -1,7 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
-import type { Mail, Message, Sent } from "@/lib/mail/agentmail";
+import type { Mail, Message } from "@/lib/mail/agentmail";
 
 // The only Gmail API client. It holds no token of its own: each call gets the access token the
 // caller exchanged for this request, and every answer is schema-checked. Never logs a token.
@@ -348,6 +348,3 @@ export function buildRaw(message: Outgoing): string {
     .replace(/.{1,76}/g, "$&\r\n");
   return Buffer.from(`${lines.join("\r\n")}\r\n\r\n${body}`, "utf8").toString("base64url");
 }
-
-/** The answer a `Sent` carries, for callers that settle a send found in the sent mail. */
-export type Found = { sent: Sent; sentAt: string };
