@@ -63,6 +63,19 @@ export const IDS_PER_READ = 100;
 export const INBOX_STALE_SECONDS = 120;
 /** Assistant's default. */
 export const PAGE_READ_DAYS = 7;
+/**
+ * Assistant's default: a Gmail thread is read for replies while one of the bot's emails in it was
+ * sent this many days ago or less, or while its follow-up still waits (Gmail has no push here).
+ */
+export const GMAIL_WATCH_DAYS = 7;
+/**
+ * Assistant's default: a Gmail send in doubt that the sent mail does not show is waited for this
+ * long after its claim before it counts as not sent. Gmail takes no idempotency key, so a send in
+ * doubt is never repeated, only looked up.
+ */
+export const GMAIL_SENT_SETTLE_MINUTES = 15;
+/** Assistant's default: how long a started Gmail connect may take to come back. */
+export const GMAIL_CONNECT_MINUTES = 10;
 /** Carried from origin/main:lib/eve-bridge.mjs. */
 export const TICKET_MINUTES = 15;
 /** Carried from origin/main:lib/agent-desktop.mjs:7. */

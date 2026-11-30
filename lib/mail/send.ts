@@ -9,16 +9,9 @@ import {
   FOLLOW_UP_DAYS,
   SENDING_STALE_SECONDS,
 } from "@/lib/limits";
-import {
-  getMessage,
-  listMessages,
-  type Mail,
-  replyToMessage,
-  type Sent,
-  sendMessage,
-  updateDisplayName,
-} from "@/lib/mail/agentmail";
-import { addressOf, discardUnlinkedFollowUps, genuineMessage, providerId } from "@/lib/mail/ingest";
+import type { Mail, Sent } from "@/lib/mail/agentmail";
+import { discardUnlinkedFollowUps, genuineMessage, providerId } from "@/lib/mail/ingest";
+import { hasMailbox, type Mailbox, openMailbox, prepareSend } from "@/lib/mail/provider";
 import { reportServerLog } from "@/lib/observability/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
@@ -33,6 +26,8 @@ export type SendError =
   | "emailsCapReached"
   | "mailCapReached"
   | "unconfirmed"
+  // The Gmail account it sends from must be connected again; the email stays a draft.
+  | "gmailReconnect"
   // The bot tried to send on its own but its trust is ask now; the draft waits for the owner.
   | "ownerSends";
 export type SendResult = { ok: true } | { ok: false; error: SendError };
@@ -61,14 +56,6 @@ export function threadSubject(parent: string | null | undefined): string | null 
     .trim();
   return base ? `Re: ${base}`.slice(0, EMAIL_LIMITS.subject).trim() : null;
 }
-
-/** The header that finds a send again in the sent mail; invisible to the reader. */
-const ATTEMPT_HEADER = "X-Oparax-Attempt";
-/**
- * AgentMail keeps an idempotency key 24 hours after the send completes (docs.agentmail.to,
- * idempotency). Counting from the claim, which comes first, keeps a repeat inside that window.
- */
-const IDEMPOTENCY_WINDOW_MS = 24 * 3600_000;
 
 function fail(what: string, error: { message: string } | null): never {
   throw new Error(`send: ${what} failed: ${error?.message ?? "no row"}`);
@@ -148,7 +135,7 @@ export async function adoptEarlyReplies(
   first: Pick<Email, "person_id" | "claimed_at">,
   threadId: string | null,
 ): Promise<boolean> {
-  if (!first.claimed_at || !bot.inbox_id || !threadId) return true;
+  if (!first.claimed_at || !hasMailbox(bot) || !threadId) return true;
   const admin = createAdminClient();
   const { data: rows, error } = await admin
     .from("inbound_messages")
@@ -158,10 +145,13 @@ export async function adoptEarlyReplies(
     .eq("thread_id", threadId)
     .gte("received_at", first.claimed_at);
   if (error) fail("early replies read", error);
+  if (rows.length === 0) return true;
+  const opened = await openMailbox(bot);
+  if (!opened.ok) return false;
   let adopted = false;
   let finished = true;
   for (const row of rows) {
-    const message = await getMessage(bot.inbox_id, providerId(bot.id, row.id));
+    const message = await opened.box.read(providerId(bot.id, row.id));
     if (!message.ok) {
       if (message.status !== 404) finished = false;
       continue;
@@ -251,21 +241,6 @@ async function followUpStillDue(bot: Bot, email: Email): Promise<boolean | null>
   return (count ?? 0) === 0;
 }
 
-/** The message AgentMail is given for `email`: the approved subject and body, nothing added. */
-export function outgoingMessage(email: Email): {
-  to: string;
-  subject: string;
-  text: string;
-  headers: Record<string, string>;
-} {
-  return {
-    to: email.to_address,
-    subject: email.subject,
-    text: email.body,
-    headers: { [ATTEMPT_HEADER]: email.attempt ?? "" },
-  };
-}
-
 async function stillWanted(bot: Bot, email: Email): Promise<boolean> {
   return (
     (await recipientStillOk(email)) &&
@@ -273,26 +248,19 @@ async function stillWanted(bot: Bot, email: Email): Promise<boolean> {
   );
 }
 
-/** One call to AgentMail: the reply call when the email answers a message, else a new email. */
-function deliver(bot: Bot, email: Email): Promise<Mail<Sent>> {
-  const attempt = email.attempt ?? "";
-  const inbox = bot.inbox_id ?? "";
-  const { subject, ...reply } = outgoingMessage(email);
-  return email.in_reply_to
-    ? replyToMessage(inbox, email.in_reply_to, reply, attempt)
-    : sendMessage(inbox, { ...reply, subject }, attempt);
-}
-
-/** What AgentMail's answer to a send makes of the email. */
+/** What the provider's answer to a send makes of the email. */
 export type SendOutcome =
   | { next: "sent"; sent: Sent }
-  // AgentMail's daily send limit: the draft waits for tomorrow instead of failing.
+  // The provider's daily send limit: the draft waits for tomorrow instead of failing.
   | { next: "held" }
+  // Google refused the token: the email goes back to a draft, never a failed send.
+  | { next: "reconnect" }
   | { next: "failed" }
   | { next: "unconfirmed" };
 
 export function sendOutcome(answer: Mail<Sent>): SendOutcome {
   if (answer.ok) return { next: "sent", sent: answer.value };
+  if (answer.code === "gmailReconnect") return { next: "reconnect" };
   if (answer.kind === "rate_limited" || answer.code === "limit_exceeded") return { next: "held" };
   if (answer.kind === "definite") return { next: "failed" };
   return { next: "unconfirmed" };
@@ -317,6 +285,11 @@ async function record(
     // key, which could deliver an uncertain send twice. An unconfirmed one stays unconfirmed.
     await settle(email, { status: "draft", held: "mail_cap" }, ["sending"]);
     return { ok: false, error: "mailCapReached" };
+  }
+  if (outcome.next === "reconnect") {
+    // Google refused before sending, so a draft sent again later cannot deliver it twice.
+    await settle(email, { status: "draft", error: "gmailReconnect" }, ["sending"]);
+    return { ok: false, error: "gmailReconnect" };
   }
   if (outcome.next === "failed") {
     await settle(email, { status: "failed", error: "notSent" }, ["sending", "unconfirmed"]);
@@ -349,18 +322,14 @@ export async function sendEmail(input: {
   if (!email || !bot) return { ok: false, error: "not_found" };
   // The caller read the trust earlier; the owner may have switched it back to ask since.
   if (input.by === "bot" && bot.trust !== "auto") return { ok: false, error: "ownerSends" };
-  if (!bot.inbox_id || bot.inbox_state !== "ready") return { ok: false, error: "notSent" };
-
-  // A changed sender name reaches AgentMail before the email that should carry it.
-  if (bot.sender_name && bot.sender_name !== bot.inbox_display_name) {
-    const renamed = await updateDisplayName(bot.inbox_id, bot.sender_name);
-    if (!renamed.ok) return { ok: false, error: "notSent" };
-    const { error } = await createAdminClient()
-      .from("bots")
-      .update({ inbox_display_name: bot.sender_name })
-      .eq("id", bot.id);
-    if (error) fail("display name write", error);
+  if (!hasMailbox(bot)) return { ok: false, error: "notSent" };
+  // The mailbox opens before the claim, so a Gmail grant that is gone leaves the draft untouched.
+  const opened = await openMailbox(bot);
+  if (!opened.ok) {
+    if (opened.error === "gmailReconnect") await markReconnect(email, input.version);
+    return { ok: false, error: opened.error };
   }
+  if (!(await prepareSend(bot))) return { ok: false, error: "notSent" };
 
   const attempt = randomUUID();
   // At or just before the claim's own time, so a reply that came after the claim is never missed.
@@ -427,7 +396,18 @@ export async function sendEmail(input: {
       return { ok: false, error: "stale" };
     }
   }
-  return record(bot, claimed, await deliver(bot, claimed), input.by);
+  return record(bot, claimed, await opened.box.deliver(claimed), input.by);
+}
+
+/** The draft says why it waits, so the card shows it and a trusted bot sends it once reconnected. */
+async function markReconnect(email: Email, version: number): Promise<void> {
+  const { error } = await createAdminClient()
+    .from("emails")
+    .update({ error: "gmailReconnect" })
+    .eq("id", email.id)
+    .eq("version", version)
+    .eq("status", "draft");
+  if (error) fail("reconnect mark", error);
 }
 
 async function stillTrusted(botId: string): Promise<boolean> {
@@ -451,80 +431,43 @@ async function expireSending(botId: string): Promise<void> {
   if (error) fail("expire", error);
 }
 
-/** Lists the inbox's sent mail back to the claim and looks for this attempt's header. */
-async function findInSentMail(
-  bot: Bot,
-  email: Email,
-): Promise<{ sent: Sent; sentAt: string } | "absent" | "unknown"> {
-  let pageToken: string | undefined;
-  do {
-    const page = await listMessages(bot.inbox_id ?? "", {
-      labels: ["sent"],
-      after: email.claimed_at ?? undefined,
-      pageToken,
-    });
-    if (!page.ok) return "unknown";
-    for (const message of page.value.messages) {
-      let headers = Object.entries(message.headers ?? {});
-      // A listed send to this recipient without its headers may be this attempt: it is read in
-      // full, and one whose headers cannot be read leaves the send unconfirmed.
-      if (headers.length === 0) {
-        const to = email.to_address.toLowerCase();
-        if (!(message.to ?? []).some((address) => addressOf(address) === to)) continue;
-        const full = await getMessage(bot.inbox_id ?? "", message.message_id);
-        headers = full.ok ? Object.entries(full.value.headers ?? {}) : [];
-        if (headers.length === 0) return "unknown";
-      }
-      const found = headers.some(
-        ([name, value]) =>
-          name.toLowerCase() === ATTEMPT_HEADER.toLowerCase() && value === email.attempt,
-      );
-      if (found) {
-        return {
-          sent: { message_id: message.message_id, thread_id: message.thread_id },
-          sentAt: message.timestamp,
-        };
-      }
-    }
-    pageToken = page.value.next_page_token ?? undefined;
-  } while (pageToken);
-  return "absent";
-}
-
 /**
  * When a successful repeat's message left. The repeat may itself be the first delivery, hours after
  * the claim, so the provider's own timestamp is used; the claim time only when it cannot be read.
  */
-async function repeatSentAt(bot: Bot, email: Email, sent: Sent): Promise<string | undefined> {
-  const message = await getMessage(bot.inbox_id ?? "", sent.message_id);
+async function repeatSentAt(box: Mailbox, email: Email, sent: Sent): Promise<string | undefined> {
+  const message = await box.read(sent.message_id);
   return (message?.ok && message.value.timestamp) || (email.claimed_at ?? undefined);
 }
 
 /**
- * Settles one unconfirmed email. Inside the idempotency window the same call is repeated with the
- * same key and payload, and AgentMail answers the original message rather than sending again.
- * Outside it, only a complete listing of the sent mail with no match marks it failed.
+ * Settles one unconfirmed email. Inside AgentMail's idempotency window the same call is repeated
+ * with the same key and payload, and AgentMail answers the original message rather than sending
+ * again. Gmail has no such window, so its sends are only looked up. After the wait, only a
+ * complete look through the sent mail with no match marks it failed.
  */
 export async function settleUnconfirmed(bot: Bot, email: Email, canDeliver = true): Promise<void> {
-  if (email.status !== "unconfirmed" || !email.attempt || !bot.inbox_id) return;
-  const claimedAt = email.claimed_at ? Date.parse(email.claimed_at) : 0;
-  const inWindow = Date.now() - claimedAt < IDEMPOTENCY_WINDOW_MS;
+  if (email.status !== "unconfirmed" || !email.attempt || !hasMailbox(bot)) return;
+  const opened = await openMailbox(bot);
+  if (!opened.ok) return;
+  const box = opened.box;
+  const age = Date.now() - (email.claimed_at ? Date.parse(email.claimed_at) : 0);
   // A repeat delivers the email if the first call never reached AgentMail, so it is made only while
   // the email is still wanted: the address not suppressed since, no reply to a follow-up since.
-  if (canDeliver && inWindow && (await stillWanted(bot, email))) {
-    const answer = await deliver(bot, email);
+  if (canDeliver && age < box.repeatWindowMs && (await stillWanted(bot, email))) {
+    const answer = await box.deliver(email);
     // Only a success is recorded. A rejected repeat (a 401, say) says nothing about the first
     // call, which may have gone out; 409 is a request still in flight or a changed payload. All
     // stay unconfirmed, and the sent-mail check decides after the window.
     if (answer.ok)
-      await record(bot, email, answer, "bot", await repeatSentAt(bot, email, answer.value));
+      await record(bot, email, answer, "bot", await repeatSentAt(box, email, answer.value));
     return;
   }
-  const found = await findInSentMail(bot, email);
+  const found = await box.findSent(email);
   if (found === "unknown") return;
   if (found === "absent") {
-    // Inside the window a send still in flight may not be listed yet.
-    if (inWindow) return;
+    // Before the wait is over a send still in flight may not be listed yet.
+    if (age < box.absentWaitMs) return;
     await settle(email, { status: "failed", error: "notSent" }, ["unconfirmed"]);
     track("email_failed", {}, email.user_id);
     return;
@@ -547,7 +490,7 @@ function startOfUtcDay(): string {
  * are still finished.
  */
 export async function settleBot(bot: Bot, canDeliver = true): Promise<void> {
-  if (bot.inbox_state !== "ready" || !bot.inbox_id || bot.deleting_at) return;
+  if (!hasMailbox(bot) || bot.deleting_at) return;
   await expireSending(bot.id);
   const admin = createAdminClient();
   const { data: unconfirmed, error } = await admin
@@ -570,14 +513,15 @@ export async function settleBot(bot: Bot, canDeliver = true): Promise<void> {
     .lt("updated_at", startOfUtcDay());
   if (heldError) fail("held read", heldError);
   // A follow-up paused because an early reply could not be read waits for no day to turn, unless
-  // the mail limit also holds it: then the held read above takes it once the day has turned.
+  // the mail limit also holds it: then the held read above takes it once the day has turned. A
+  // draft that waited for its Gmail account to be connected again goes once it is.
   const { data: paused, error: pausedError } = await admin
     .from("emails")
     .select("id, version")
     .eq("bot_id", bot.id)
     .eq("status", "draft")
-    .eq("kind", "follow_up")
-    .eq("error", "replyCheck")
+    .neq("kind", "reply")
+    .or("and(kind.eq.follow_up,error.eq.replyCheck),error.eq.gmailReconnect")
     .is("held", null);
   if (pausedError) fail("paused read", pausedError);
   const waiting = new Map([...held, ...paused].map((email) => [email.id, email]));

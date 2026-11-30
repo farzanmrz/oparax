@@ -130,6 +130,7 @@ export type Database = {
           inbox_id: string | null;
           inbox_state: string;
           instructions: string;
+          mail_account_id: string | null;
           name: string;
           open_interactions: Json;
           sender_name: string | null;
@@ -152,6 +153,7 @@ export type Database = {
           inbox_id?: string | null;
           inbox_state?: string;
           instructions?: string;
+          mail_account_id?: string | null;
           name: string;
           open_interactions?: Json;
           sender_name?: string | null;
@@ -174,6 +176,7 @@ export type Database = {
           inbox_id?: string | null;
           inbox_state?: string;
           instructions?: string;
+          mail_account_id?: string | null;
           name?: string;
           open_interactions?: Json;
           sender_name?: string | null;
@@ -185,7 +188,15 @@ export type Database = {
           updated_at?: string;
           user_id?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "bots_mail_account_id_fkey";
+            columns: ["mail_account_id"];
+            isOneToOne: false;
+            referencedRelation: "mail_accounts";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       chat_messages: {
         Row: {
@@ -501,6 +512,39 @@ export type Database = {
             referencedColumns: ["id"];
           },
         ];
+      };
+      mail_accounts: {
+        Row: {
+          address: string;
+          created_at: string;
+          id: string;
+          provider: string;
+          secret_id: string | null;
+          state: string;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          address: string;
+          created_at?: string;
+          id?: string;
+          provider?: string;
+          secret_id?: string | null;
+          state?: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          address?: string;
+          created_at?: string;
+          id?: string;
+          provider?: string;
+          secret_id?: string | null;
+          state?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
       };
       page_reads: {
         Row: {
@@ -895,6 +939,10 @@ export type Database = {
         Returns: number;
       };
       outreach_worker_batch: { Args: { batch_size: number }; Returns: string[] };
+      sb_attach_mail_account: {
+        Args: { p_account: string; p_bot: string; p_user: string };
+        Returns: boolean;
+      };
       sb_bump_site_visit: {
         Args: {
           p_identity: string;
@@ -931,6 +979,10 @@ export type Database = {
       sb_delete_login: {
         Args: { p_id: string; p_user: string };
         Returns: undefined;
+      };
+      sb_disconnect_mail_account: {
+        Args: { p_id: string; p_user: string };
+        Returns: string;
       };
       sb_ensure_account: { Args: { p_user: string }; Returns: undefined };
       sb_finish_send: {
@@ -976,6 +1028,10 @@ export type Database = {
           p_user: string;
           p_username: string;
         };
+        Returns: string;
+      };
+      sb_save_mail_account: {
+        Args: { p_address: string; p_token: string; p_user: string };
         Returns: string;
       };
       sb_secret_read: { Args: { p_id: string }; Returns: string };

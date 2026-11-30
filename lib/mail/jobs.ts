@@ -4,6 +4,7 @@ import { INBOX_STALE_SECONDS } from "@/lib/limits";
 import { finishDeletion } from "@/lib/mail/delete-bot";
 import { settleCreating } from "@/lib/mail/inbox";
 import { syncBotInbox } from "@/lib/mail/ingest";
+import { hasMailbox } from "@/lib/mail/provider";
 import { settleBot } from "@/lib/mail/send";
 import { reportServerException } from "@/lib/observability/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -39,12 +40,12 @@ export async function runMail(userId?: string): Promise<number> {
   let query = createAdminClient()
     .from("bots")
     .select("*")
-    .in("inbox_state", ["ready", "creating", "deleting"]);
+    .or("inbox_state.in.(ready,creating,deleting),mail_account_id.not.is.null");
   if (userId) query = query.eq("user_id", userId);
   const { data: bots, error } = await query;
   if (error) throw new Error(`mail job: bot read failed: ${error.message}`);
 
-  const ready = bots.filter((bot) => bot.inbox_state === "ready" && !bot.deleting_at);
+  const ready = bots.filter((bot) => hasMailbox(bot) && !bot.deleting_at);
   const staleBefore = Date.now() - INBOX_STALE_SECONDS * 1000;
   const creating = bots.filter(
     (bot) =>

@@ -53,6 +53,11 @@ async function removeRow(bot: Bot): Promise<void> {
  * "failed" is an AgentMail call that did not answer, told apart from expected waiting.
  */
 export async function finishDeletion(bot: Bot): Promise<"deleted" | "waiting" | "failed"> {
+  // A bot that sends from the owner's Gmail never had an inbox here: there is nothing to free.
+  if (bot.mail_account_id) {
+    await removeRow(bot);
+    return "deleted";
+  }
   let inboxId = bot.inbox_id;
   if (!inboxId) {
     // A create that never answered may still have made an inbox under this bot's client id.

@@ -32,6 +32,7 @@ type EventProps = {
   login_decided: { decision: "once" | "always" | "deny" };
   lookup_decided: { decision: "allow" | "deny" };
   rocketreach_changed: { state: "none" | "connected" | "invalid" };
+  gmail_changed: { state: "connected" | "reconnect" | "disconnected" };
   cap_reached: { limit: "spend" | "emails" | "linkedin" | "bots" };
 };
 

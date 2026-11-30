@@ -94,8 +94,14 @@ function orFilter(text: string): (row: Row) => boolean {
         ? (row) => inner.every((check) => check(row))
         : (row) => inner.some((check) => check(row));
     }
-    const [column, op, ...rest] = term.split(".");
+    const [column, first, ...rest] = term.split(".");
+    // `column.not.op.value` negates, with SQL's null rule as `.not()` applies it.
+    const negated = first === "not";
+    const op = negated ? (rest.shift() ?? "") : first;
     const arg = parseArg(op, rest.join("."));
+    if (negated) {
+      return (row) => (op === "is" || row[column] != null) && !test(op, row[column], arg);
+    }
     return (row) => test(op, row[column], arg);
   });
   return (row) => terms.some((check) => check(row));

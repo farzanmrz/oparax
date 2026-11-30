@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 import { track } from "@/lib/analytics/events";
 import { getMessage, listMessages, type Message, type MessageItem } from "@/lib/mail/agentmail";
+import { syncGmailThreads } from "@/lib/mail/gmail-sync";
 import { reportServerLog } from "@/lib/observability/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
@@ -209,7 +210,12 @@ async function store(
 /** One received message, from the webhook or the inbox sync. The bot comes from the inbox id. */
 export async function ingestMessage(message: Message): Promise<void> {
   const bot = await botOfInbox(message.inbox_id);
-  if (!bot || message.labels.includes("sent")) return;
+  if (bot) await ingestFor(bot, message);
+}
+
+/** One received message of `bot`, from its AgentMail inbox or from one of its Gmail threads. */
+export async function ingestFor(bot: Bot, message: Message): Promise<void> {
+  if (message.labels.includes("sent")) return;
   const sender = addressOf(message.from);
   if (sender === bot.email_address) return;
 
@@ -322,6 +328,7 @@ function earliest(a: string, b: string | null): string {
  * and feeds it to the same ingest as the webhook. False when the listing could not finish.
  */
 export async function syncBotInbox(bot: Bot): Promise<boolean> {
+  if (bot.mail_account_id) return syncGmailThreads(bot, ingestFor);
   if (bot.inbox_state !== "ready" || !bot.inbox_id) return true;
   const admin = createAdminClient();
   const { data: newest, error } = await admin

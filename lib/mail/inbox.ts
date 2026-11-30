@@ -112,7 +112,12 @@ export async function createBotInbox(
 ): Promise<{ ok: true; address: string } | { ok: false; error: InboxError }> {
   const local = emailLocalSchema.safeParse(rawLocal);
   if (!local.success) return { ok: false, error: "emailNameInvalid" };
-  if (bot.email_address || bot.inbox_state === "ready" || bot.inbox_state === "deleting") {
+  if (
+    bot.email_address ||
+    bot.mail_account_id ||
+    bot.inbox_state === "ready" ||
+    bot.inbox_state === "deleting"
+  ) {
     return { ok: false, error: "invalid" };
   }
   if (bot.inbox_state === "creating") {
