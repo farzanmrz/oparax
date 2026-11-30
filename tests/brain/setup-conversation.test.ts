@@ -122,6 +122,22 @@ describe("saving a new bot's name during setup", () => {
     expect(setupBot.mock.calls[0][1]).toMatchObject({ step: "send", name: undefined });
   });
 
+  test("a name passed while finishing where it looks is not saved and shows no card", async () => {
+    bot({ setup_state: "where", email_address: null });
+    const answer = (await tool().execute(
+      { step: "send", name: "UK buyers", instructions: "x" },
+      {},
+    )) as { card?: string; text: string };
+    expect(setupBot.mock.calls[0][1]).toEqual({
+      step: "send",
+      name: undefined,
+      instructions: "x",
+    });
+    expect(answer.text).toContain("The setup step is now send");
+    expect(answer.text).toContain("The name was not saved");
+    expect(answer.card).toBeUndefined();
+  });
+
   test("the name the owner accepted at the naming step is saved", async () => {
     bot({ setup_state: "send" });
     const answer = await tool().execute({ step: "send", name: "UK buyers" }, {});

@@ -40,9 +40,10 @@ const setupBotTool = defineTool({
     if (name?.success === false || instructions?.success === false) {
       return "REFUSED: the name must be a short line and the instructions within the limit. Shorten them and call setup_bot again.";
     }
-    // The name is the conversation's third step: one passed before where it looks is settled is
-    // not saved, so the owner is still asked.
-    const early = name !== undefined && (raw.step === "where" || bot.setup_state === "who");
+    // The name is the conversation's third step: it is saved only when the bot was already on
+    // that step before this call, so one passed while settling where it looks is not saved and
+    // the owner is still asked.
+    const early = name !== undefined && (raw.step === "where" || bot.setup_state !== "send");
     const input = {
       step: raw.step,
       name: early ? undefined : name?.data,
