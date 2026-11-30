@@ -70,7 +70,7 @@ export function BotChat({ initial }: { readonly initial: BotState }) {
         </div>
         <aside
           aria-label={panel.computer}
-          className="hidden flex-col gap-4 border-l border-line p-4 min-[1100px]:flex"
+          className="hidden h-dvh flex-col gap-4 overflow-y-auto overscroll-contain border-l border-line p-4 *:shrink-0 min-[1100px]:flex"
         >
           <ComputerPanel />
           <InstructionsSummary onEdit={() => setEditing(true)} />

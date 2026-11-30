@@ -60,7 +60,7 @@ export function WelcomeChat({ memory, done }: { readonly memory: Memory; readonl
       </div>
       <aside
         aria-labelledby="memory-title"
-        className="hidden border-l border-line p-4 min-[1100px]:block"
+        className="hidden h-dvh overflow-y-auto overscroll-contain border-l border-line p-4 min-[1100px]:block"
       >
         <section className="flex flex-col gap-4 rounded-xl border border-line bg-[var(--window)] p-5 shadow-[var(--window-shadow),var(--top-light)]">
           <div className="flex items-center gap-2">
