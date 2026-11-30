@@ -161,7 +161,7 @@ export function EmailCard({ emailId }: { readonly emailId: string }) {
             {email.held === "mail_cap" ? codes.mailCapReached : codes.emailsCapReached}
           </p>
         ) : null}
-        {email.status === "failed" && email.error ? (
+        {email.error && (email.status === "failed" || email.error === "gmailReconnect") ? (
           <p className="text-[13px] text-[var(--error)]">
             {codeText(email.error) ?? codes.notSent}
           </p>

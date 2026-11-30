@@ -55,6 +55,32 @@ export const apps = {
     connected: "Connected. Bots can now look up emails with your key.",
     disconnected: "Disconnected. The key is deleted.",
   },
+  gmail: {
+    name: "Gmail",
+    sub: "Your own accounts, for bots that send as you",
+    about:
+      "A bot can send from one of your Gmail accounts instead of its own address. It reads only the replies to its own emails.",
+    none: "No Gmail account connected.",
+    connect: "Connect a Gmail account",
+    reconnect: "Reconnect Gmail",
+    disconnect: "Disconnect",
+    disconnectLabel: (address: string) => `Disconnect ${address}`,
+    state: {
+      connected: "Connected",
+      reconnect: "Needs reconnecting",
+    } as Record<string, string>,
+    usedBy: (names: readonly string[]) =>
+      names.length === 0 ? "No bot sends from it" : `Sends for ${names.join(", ")}`,
+    disconnected: "Disconnected. Its token is deleted.",
+    // The callback's fixed outcomes (app/api/gmail/callback), shown once on return.
+    outcome: {
+      connected: "Gmail connected. Pick it at a bot's last setup step.",
+      denied: "Gmail was not connected. Nothing changed.",
+      scopes:
+        "Gmail was not connected. Allow both Gmail permissions on Google's screen to connect it.",
+      failed: "Gmail could not be connected. Try again.",
+    } as Record<string, string>,
+  },
   skills: {
     title: "Skills",
     sub: "One library for every bot. Switch a skill on in a bot's instructions.",

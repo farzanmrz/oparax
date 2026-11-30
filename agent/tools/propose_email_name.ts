@@ -8,10 +8,10 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 const proposeEmailName = defineTool({
   description: [
-    "Shows the owner a card that proposes the email name for this bot's own inbox, which the owner can change and then create.",
+    "Shows the owner the card for where this bot sends from: a proposed email name for an inbox of its own, which the owner can change and create, and the owner's connected Gmail accounts with a button to connect one.",
     "Use it once in a new bot's setup, at the last step, after who it goes after, where it looks and what it is called are settled.",
     `Pass local as the part before the at sign: ${EMAIL_LOCAL_MIN} to ${EMAIL_LOCAL_MAX} lowercase letters, digits, dots or hyphens, starting with a letter, such as the owner's first name.`,
-    "It returns that the card is shown; the owner creates the inbox on it, and the address can never be changed afterwards.",
+    "It returns that the card is shown; the owner picks on it, and a new address can never be changed afterwards.",
   ].join(" "),
   inputSchema: z.object({ local: z.string().min(1).max(200) }),
   async execute({ local }, ctx) {
@@ -26,7 +26,7 @@ const proposeEmailName = defineTool({
     return {
       card: "email_name",
       suggested: parsed.data,
-      text: "The card is shown. Wait for the owner to create the inbox on it.",
+      text: "The card is shown. Wait for the owner to create the inbox or pick a Gmail account on it.",
     };
   },
 });

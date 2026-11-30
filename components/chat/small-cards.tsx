@@ -8,20 +8,28 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
+
+/** Starts Google sign-in for one more Gmail account, or the same one again (app/api/gmail). */
+const GMAIL_CONNECT = "/api/gmail/connect";
 
 const cardSurface =
   "gap-3 border-line bg-[var(--window)] py-4 shadow-[var(--card-shadow),var(--top-light)]";
 
-/** The email name step: the suggested name, the owner's choice, and the inbox it creates. */
+/**
+ * The last setup step, where it sends from: a new address of its own (the suggested name, the
+ * owner's choice and the inbox it creates), or one of the owner's connected Gmail accounts.
+ */
 export function EmailNameCard({ suggested }: { readonly suggested: string }) {
   const { state, refresh } = useChatCards();
   const [local, setLocal] = useState(suggested);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [gmailError, setGmailError] = useState<string | null>(null);
   const { inboxState, emailAddress } = state.bot;
 
-  if (inboxState === "ready" && emailAddress) {
+  if (emailAddress) {
     return (
       <p className="flex items-center gap-2 text-[13.5px] text-t2">
         <AtSign aria-hidden="true" className="size-4 text-[var(--brand)]" />
@@ -31,21 +39,32 @@ export function EmailNameCard({ suggested }: { readonly suggested: string }) {
   }
 
   async function create() {
-    setPending(true);
+    setPending("inbox");
     setError(null);
     const result = await postJson(`/api/bots/${state.bot.id}/inbox`, { local: local.trim() });
     if (!result.ok) setError(codeText(result.error) ?? codes.inboxFailed);
     await refresh();
-    setPending(false);
+    setPending(null);
   }
 
-  const creating = inboxState === "creating" || pending;
+  async function pickGmail(accountId: string) {
+    setPending(accountId);
+    setGmailError(null);
+    const result = await postJson(`/api/bots/${state.bot.id}/sender`, { accountId });
+    if (!result.ok) setGmailError(chat.gmailFailed);
+    await refresh();
+    setPending(null);
+  }
+
+  const creating = inboxState === "creating" || pending === "inbox";
+  const busy = creating || pending !== null;
   return (
     <Card className={cardSurface}>
       <CardHeader className="px-4">
-        <CardTitle className="text-[14px] text-t1">{chat.emailName}</CardTitle>
+        <CardTitle className="text-[14px] text-t1">{chat.sendsFrom}</CardTitle>
       </CardHeader>
-      <CardContent className="px-4">
+      <CardContent className="flex flex-col gap-2 px-4">
+        <p className="text-[13px] font-semibold text-t1">{chat.ownAddress}</p>
         <Field data-invalid={error ? true : undefined}>
           <FieldLabel htmlFor="email-local" className="sr-only">
             {chat.emailName}
@@ -65,16 +84,64 @@ export function EmailNameCard({ suggested }: { readonly suggested: string }) {
             </p>
           ) : null}
         </Field>
-      </CardContent>
-      <CardFooter className="px-4">
         <Button
           size="sm"
+          className="self-start"
           onClick={create}
-          disabled={!ROUTES_READY.mail || creating || local.trim().length === 0}
+          disabled={!ROUTES_READY.mail || busy || local.trim().length === 0}
           title={ROUTES_READY.mail ? undefined : chat.notReady}
         >
           {creating ? <Spinner data-icon="inline-start" /> : null}
           {inboxState === "failed" ? chat.tryAgain : chat.createInbox}
+        </Button>
+        <Separator className="my-2 bg-line" />
+        <p className="text-[13px] font-semibold text-t1">{chat.yourGmail}</p>
+        <p className="text-[13px] text-t2">{chat.gmailAbout}</p>
+        {state.mailAccounts.length > 0 ? (
+          <ul className="flex flex-col gap-2">
+            {state.mailAccounts.map((account) => (
+              <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-t1">
+                  {account.address}
+                </span>
+                {account.state === "connected" ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void pickGmail(account.id)}
+                  >
+                    {pending === account.id ? <Spinner data-icon="inline-start" /> : null}
+                    {chat.useGmail}
+                  </Button>
+                ) : (
+                  <>
+                    <span className="text-[12.5px] text-[var(--caution)]">
+                      {chat.gmailNeedsReconnect}
+                    </span>
+                    <Button size="sm" variant="outline" asChild>
+                      <a href={GMAIL_CONNECT} target="_blank" rel="noopener">
+                        {chat.reconnectGmail}
+                      </a>
+                    </Button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {gmailError ? (
+          <p role="alert" className="text-[13px] text-[var(--error)]">
+            {gmailError}
+          </p>
+        ) : null}
+      </CardContent>
+      <CardFooter className="px-4">
+        {/* Google's sign-in opens in its own tab; this chat reads the new account on return. */}
+        <Button size="sm" variant="outline" asChild>
+          <a href={GMAIL_CONNECT} target="_blank" rel="noopener">
+            {chat.connectGmail}
+          </a>
         </Button>
       </CardFooter>
     </Card>

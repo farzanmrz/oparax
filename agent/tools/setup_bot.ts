@@ -63,7 +63,7 @@ const setupBotTool = defineTool({
       return {
         card: "email_name",
         suggested: emailNameFrom(input.name),
-        text: "Saved. The setup step is now send, and the email name card is shown. Tell the owner this bot sends from its own new address, that they can change the name on the card and press create, and that it cannot be changed later. Do not call propose_email_name again, and do not ask the owner for an email address.",
+        text: "Saved. The setup step is now send, and the card for where it sends from is shown. Tell the owner they pick one of two ways on the card: a new address of the bot's own, whose name they can change before pressing create and which cannot be changed later, or one of their own Gmail accounts, which the card lists with a button to connect one. Do not call propose_email_name again, and do not ask the owner for an email address.",
       };
     }
     return { text: `Saved. The setup step is now ${setupState}.` };

@@ -6,6 +6,8 @@ export const codes = {
   emailNameInvalid: "Use 3 to 40 letters, numbers, dots or hyphens.",
   emailNamePermanent: "This address cannot be changed later. You can still rename the bot.",
   inboxFailed: "The inbox could not be created. Try again.",
+  gmailReconnect:
+    "Gmail needs reconnecting. Reconnect it under Connect apps, and this email waits as a draft until then.",
   botLimit: "All 3 bot places are in use. Deleting a bot frees one.",
   computerAsleep: "Asleep. It starts when a task needs a signed-in site.",
   computerFailed: "The computer could not start.",
@@ -76,6 +78,15 @@ export const chat = {
   saveChanges: "Save changes",
   emailName: "Email name",
   createInbox: "Create inbox",
+  sendsFrom: "Where it sends from",
+  ownAddress: "A new address of its own",
+  yourGmail: "Or your own Gmail",
+  gmailAbout: "It sends from your Gmail and reads only the replies to its own emails.",
+  useGmail: "Send from this",
+  connectGmail: "Connect a Gmail account",
+  reconnectGmail: "Reconnect Gmail",
+  gmailNeedsReconnect: "Needs reconnecting",
+  gmailFailed: "That Gmail account could not be used. Reconnect it, or pick another.",
   tryAgain: "Try again",
   replyFrom: "Reply from",
   draftReply: "Draft a reply",
@@ -100,7 +111,11 @@ export const setupSteps = [
     hint: "the web, plus sites you sign in to, like LinkedIn",
   },
   { id: "name", label: "What it's called", hint: "it suggests a name, you can change it" },
-  { id: "send", label: "Where it sends from", hint: "its own email address, which you pick" },
+  {
+    id: "send",
+    label: "Where it sends from",
+    hint: "its own new address, or a Gmail account you connect",
+  },
 ] as const;
 
 export const newBot = {

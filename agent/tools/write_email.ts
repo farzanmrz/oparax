@@ -4,6 +4,7 @@ import { botOf, modeOf } from "@/lib/agent/ctx";
 import { track } from "@/lib/analytics/events";
 import { EMAIL_LIMITS } from "@/lib/limits";
 import { providerId, syncBotInbox } from "@/lib/mail/ingest";
+import { hasMailbox } from "@/lib/mail/provider";
 import { bodySchema, sendEmail, subjectSchema, threadSubject } from "@/lib/mail/send";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Tables } from "@/lib/supabase/database.types";
@@ -168,8 +169,8 @@ const writeEmail = defineTool({
     if (!subject.success || !body.success) {
       return `REFUSED: the subject must be one line of at most ${EMAIL_LIMITS.subject} characters and the body at most ${EMAIL_LIMITS.body} characters, neither empty. Shorten them and call write_email again.`;
     }
-    if (bot.inbox_state !== "ready" || !bot.email_address) {
-      return "REFUSED: this bot has no inbox yet. Finish the how to send step first.";
+    if (!hasMailbox(bot) || !bot.email_address) {
+      return "REFUSED: this bot has no address to send from yet. Finish the where it sends from step first.";
     }
     if ((mode === "timer") !== (input.kind === "follow_up")) {
       return mode === "timer"

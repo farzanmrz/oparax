@@ -35,6 +35,8 @@ export type BotState = {
     senderName: string | null;
     emailAddress: string | null;
     inboxState: string;
+    /** Set when the bot sends from one of the owner's Gmail accounts instead of its own inbox. */
+    mailAccountId: string | null;
     state: "idle" | "working";
     stateLine: string;
     openInteractions: OpenInteraction[];
@@ -42,6 +44,8 @@ export type BotState = {
   };
   skills: { id: string; name: string; description: string; enabled: boolean }[];
   logins: { id: string; site: string; label: string; version: number; allowed: boolean }[];
+  /** The owner's connected Gmail accounts, offered at the last setup step. */
+  mailAccounts: { id: string; address: string; state: string }[];
   computer: { asleep: boolean; status: string; driver: string; epoch: number } | null;
   people: {
     id: string;
@@ -155,6 +159,7 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
     session,
     sentToday,
     slots,
+    mailAccounts,
     capReached,
   ] = await Promise.all([
     supabase.from("skills").select("id, name, description").order("name"),
@@ -231,6 +236,7 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
       .in("status", ["sending", "sent", "unconfirmed"])
       .gte("claimed_at", startOfUtcDay()),
     admin.rpc("sb_slots_left", { p_max: MAX_BOTS_TOTAL }),
+    supabase.from("mail_accounts").select("id, address, state").order("created_at"),
     overCap(user.id),
   ]);
   for (const [what, result] of Object.entries({
@@ -250,6 +256,7 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
     session,
     sentToday,
     slots,
+    mailAccounts,
   })) {
     if (result.error) fail(what, result.error);
   }
@@ -331,6 +338,7 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
       senderName: bot.sender_name,
       emailAddress: bot.email_address,
       inboxState: bot.inbox_state,
+      mailAccountId: bot.mail_account_id,
       state: bot.state === "working" ? "working" : "idle",
       stateLine: bot.state_line,
       openInteractions: list(bot.open_interactions, isInteraction),
@@ -338,6 +346,7 @@ export async function readBotState({ user, supabase, bot }: OwnedBot): Promise<B
     },
     skills: (skills.data ?? []).map((skill) => ({ ...skill, enabled: enabled.has(skill.id) })),
     logins: (logins.data ?? []).map((login) => ({ ...login, allowed: allowed.has(login.id) })),
+    mailAccounts: mailAccounts.data ?? [],
     computer: computer.data
       ? {
           // Running only while ready and granted; no stored value says "running".
