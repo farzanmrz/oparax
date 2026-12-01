@@ -1,0 +1,46 @@
+{
+  "skillOverrides": {
+    "feature": "name-only",
+    "qc": "name-only",
+    "ship": "name-only",
+    "lint": "name-only"
+  },
+  "permissions": {
+    "ask": [
+      "mcp__Claude_Browser__preview_start",
+      "mcp__Claude_Browser__navigate",
+      "mcp__Claude_Browser__tabs_create"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/biome-write.sh\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/headless-guard.sh\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/images-in-img.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

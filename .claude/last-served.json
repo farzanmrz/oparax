@@ -1,0 +1,10 @@
+{
+  "target": "lab",
+  "port": 3000,
+  "started": "2026-11-08T14:28:30-08:00",
+  "pages": [
+    "http://localhost:3000/v2/one/feed?agent=none",
+    "http://localhost:3000/v2/one/feed"
+  ],
+  "note": "Everything but the onboarding is locked (scratch/design-recovery/focus-review/LOCKED.md). The lab switcher shows only on the onboarding page: the step row (Rest, 1 to 7, Ready) and the Direction A or B row on steps 1 to 7."
+}
