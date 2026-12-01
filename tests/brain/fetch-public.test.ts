@@ -215,3 +215,38 @@ describe("the links a fetched page reports", () => {
     expect(urls).not.toContain("https://acme.com/empty.php");
   });
 });
+
+describe("pages written loosely, the way browsers still read them", () => {
+  test("a page with no html, head or body tags still gives its title and its text", () => {
+    const page = readable(
+      "<title>Acme team</title><h1>Our team</h1><p>Jane Doe is the CEO of Acme.</p>",
+      "https://acme.com/team",
+    );
+    expect(page.title).toBe("Acme team");
+    expect(page.text).toContain("Jane Doe is the CEO of Acme.");
+  });
+
+  test("a page with a head and no body tag gives its text", () => {
+    const page = readable(
+      "<html><head><title>Acme</title></head><p>We make shoes in Northampton.</p></html>",
+      "https://acme.com/",
+    );
+    expect(page.text).toContain("We make shoes in Northampton.");
+  });
+
+  test("an empty answer reads as an empty page instead of failing", async () => {
+    expect(readable("", "https://acme.com/")).toEqual({ title: "", text: "", links: [] });
+    answer(200, { "content-type": "text/html" }, "");
+    expect(await fetchPublic("https://acme.com/")).toMatchObject({ ok: true, text: "" });
+  });
+
+  test("an answer of plain words gives those words", () => {
+    expect(readable("hello from Acme", "https://acme.com/").text).toBe("hello from Acme");
+  });
+
+  test("a link written with a capital HREF is reported", () => {
+    expect(readable('<p>See <A HREF="/team">our team</A></p>', "https://acme.com/").links).toEqual([
+      { url: "https://acme.com/team", label: "our team", under: "" },
+    ]);
+  });
+});

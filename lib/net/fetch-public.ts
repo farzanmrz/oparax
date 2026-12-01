@@ -6,6 +6,7 @@ import { request } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
+import { parse, serialize } from "parse5";
 
 // The rules of origin/main:lib/verify.py:114-164 (shared.md S15). eve/tools/web_fetch exports only
 // its tool definition, not a transport to call directly, so the connection is checked here: every
@@ -267,7 +268,10 @@ export function readable(
   html: string,
   url: string,
 ): { title: string; text: string; links: PageLink[] } {
-  const document = parseHTML(html).document as unknown as Document;
+  // linkedom does not apply HTML's parsing rules: a page without html, head or body tags read as
+  // blank, an empty page threw, and a capital HREF was missed. parse5 tidies the page the way a
+  // browser does (every tag in place, attribute names lower case) before linkedom reads it.
+  const document = parseHTML(serialize(parse(html))).document as unknown as Document;
   // Read before Readability, which rewrites the document it parses.
   const links = pageLinks(document, url);
   const article = new Readability(document).parse();
