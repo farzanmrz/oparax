@@ -7,9 +7,6 @@ export default defineAgent({
   model: MODEL_ID,
   // Eve's shell, file, fetch and delegation tools are never offered; tools live in agent/tools/.
   defaultTools: false,
-  // jsdom reads its default stylesheet from a path beside its own files at load time, so bundled
-  // into Eve's output it fails with ENOENT; kept external it resolves from its package.
-  build: { externalDependencies: ["jsdom"] },
   limits: {
     // A bot's conversation never expires.
     sessionTimeoutMs: false,

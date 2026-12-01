@@ -5,7 +5,8 @@ import type { IncomingMessage } from "node:http";
 import { request } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { Readability } from "@mozilla/readability";
-import { JSDOM } from "jsdom";
+import { parseHTML } from "linkedom";
+import { parse, serialize } from "parse5";
 
 // The rules of origin/main:lib/verify.py:114-164 (shared.md S15). eve/tools/web_fetch exports only
 // its tool definition, not a transport to call directly, so the connection is checked here: every
@@ -230,6 +231,22 @@ function headingOf(anchor: Element): string {
 }
 
 /**
+ * The address the page's links start from, as a browser takes it: the first `<base href>`
+ * resolved against the page, or the page itself when there is none, it does not parse, or it is
+ * not http or https.
+ */
+function linkBase(document: Document, pageUrl: string): string {
+  const declared = document.querySelector("base[href]")?.getAttribute("href");
+  if (declared == null) return pageUrl;
+  try {
+    const base = new URL(declared, pageUrl);
+    return base.protocol === "https:" || base.protocol === "http:" ? base.toString() : pageUrl;
+  } catch {
+    return pageUrl;
+  }
+}
+
+/**
  * The page's links to other pages a fetch could read, in page order, each address once. A link
  * back to the page itself, one with no words, and one fetchPublic would refuse are left out.
  */
@@ -237,10 +254,18 @@ function pageLinks(document: Document, pageUrl: string): PageLink[] {
   const seen = new Set<string>();
   const self = parseTarget(pageUrl);
   if (self) seen.add(self.toString());
+  const base = linkBase(document, pageUrl);
   const links: PageLink[] = [];
-  for (const anchor of Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+  for (const anchor of Array.from(document.querySelectorAll("a[href]"))) {
     if (links.length >= MAX_LINKS) break;
-    const target = parseTarget(anchor.href);
+    // The parser keeps the attribute as written, so the address is resolved against the base here.
+    let absolute: string;
+    try {
+      absolute = new URL(anchor.getAttribute("href") ?? "", base).toString();
+    } catch {
+      continue;
+    }
+    const target = parseTarget(absolute);
     const label = words(anchor.textContent);
     if (!target || !label || seen.has(target.toString())) continue;
     seen.add(target.toString());
@@ -250,18 +275,24 @@ function pageLinks(document: Document, pageUrl: string): PageLink[] {
   return links;
 }
 
-/** The page's readable text and links. jsdom runs no scripts and loads no resources unless asked to. */
+/**
+ * The page's readable text and links. linkedom only parses: it runs no scripts and loads nothing.
+ * It replaced jsdom, which had to stay outside Eve's bundle and whose dependencies the hosted
+ * runtime then refused to load (ERR_REQUIRE_ESM on Vercel, November 30, 2026), which stopped the
+ * whole bot service from starting there. linkedom is bundled, so nothing is loaded at run time.
+ */
 export function readable(
   html: string,
   url: string,
 ): { title: string; text: string; links: PageLink[] } {
-  const dom = new JSDOM(html, { url });
-  const document = dom.window.document;
+  // linkedom does not apply HTML's parsing rules: a page without html, head or body tags read as
+  // blank, an empty page threw, and a capital HREF was missed. parse5 tidies the page the way a
+  // browser does (every tag in place, attribute names lower case) before linkedom reads it.
+  const document = parseHTML(serialize(parse(html))).document as unknown as Document;
   // Read before Readability, which rewrites the document it parses.
   const links = pageLinks(document, url);
   const article = new Readability(document).parse();
   const raw = article?.textContent || document.body?.textContent || "";
-  dom.window.close();
   return {
     title: (article?.title || document.title || "").replace(/\s+/g, " ").trim(),
     text: raw
