@@ -231,6 +231,22 @@ function headingOf(anchor: Element): string {
 }
 
 /**
+ * The address the page's links start from, as a browser takes it: the first `<base href>`
+ * resolved against the page, or the page itself when there is none, it does not parse, or it is
+ * not http or https.
+ */
+function linkBase(document: Document, pageUrl: string): string {
+  const declared = document.querySelector("base[href]")?.getAttribute("href");
+  if (declared == null) return pageUrl;
+  try {
+    const base = new URL(declared, pageUrl);
+    return base.protocol === "https:" || base.protocol === "http:" ? base.toString() : pageUrl;
+  } catch {
+    return pageUrl;
+  }
+}
+
+/**
  * The page's links to other pages a fetch could read, in page order, each address once. A link
  * back to the page itself, one with no words, and one fetchPublic would refuse are left out.
  */
@@ -238,13 +254,14 @@ function pageLinks(document: Document, pageUrl: string): PageLink[] {
   const seen = new Set<string>();
   const self = parseTarget(pageUrl);
   if (self) seen.add(self.toString());
+  const base = linkBase(document, pageUrl);
   const links: PageLink[] = [];
   for (const anchor of Array.from(document.querySelectorAll("a[href]"))) {
     if (links.length >= MAX_LINKS) break;
-    // The parser keeps the attribute as written, so the address is resolved against the page here.
+    // The parser keeps the attribute as written, so the address is resolved against the base here.
     let absolute: string;
     try {
-      absolute = new URL(anchor.getAttribute("href") ?? "", pageUrl).toString();
+      absolute = new URL(anchor.getAttribute("href") ?? "", base).toString();
     } catch {
       continue;
     }

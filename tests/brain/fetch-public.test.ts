@@ -250,3 +250,31 @@ describe("pages written loosely, the way browsers still read them", () => {
     ]);
   });
 });
+
+describe("a page that declares where its links start", () => {
+  test("a relative link is reported under a relative base", () => {
+    const html = `<html><head><base href="/catalog/"></head><body>
+      <a href="boots.html">Boots</a><a href="/">Home</a></body></html>`;
+    expect(readable(html, "https://acme.com/shop/index.html").links).toEqual([
+      { url: "https://acme.com/catalog/boots.html", label: "Boots", under: "" },
+      { url: "https://acme.com/", label: "Home", under: "" },
+    ]);
+  });
+
+  test("a link back to the page is still left out when a base is declared", () => {
+    const html = `<head><base href="https://cdn.acme.com/"></head><a href="https://acme.com/team">Team</a><a href="x">X</a>`;
+    expect(readable(html, "https://acme.com/team").links).toEqual([
+      { url: "https://cdn.acme.com/x", label: "X", under: "" },
+    ]);
+  });
+
+  test.each([
+    ["a data: base", "data:text/html,hi"],
+    ["a malformed base", "https://[broken/"],
+  ])("with %s, relative links resolve against the page", (_name, base) => {
+    const html = `<head><base href="${base}"></head><a href="boots.html">Boots</a>`;
+    expect(readable(html, "https://acme.com/shop/").links).toEqual([
+      { url: "https://acme.com/shop/boots.html", label: "Boots", under: "" },
+    ]);
+  });
+});
