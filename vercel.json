@@ -53,38 +53,46 @@
     }
   ],
   "regions": ["iad1", "sfo1"],
-  "crons": [
-    {
+  "schedules": {
+    "monitor-collect": {
+      "schedule": "* * * * *",
       "path": "/api/cron/collect",
-      "schedule": "* * * * *"
+      "requestMethod": "GET"
     },
-    {
+    "monitor-feed": {
+      "schedule": "* * * * *",
       "path": "/api/cron/feed",
-      "schedule": "* * * * *"
+      "requestMethod": "GET"
     },
-    {
+    "monitor-accounts": {
+      "schedule": "* * * * *",
       "path": "/api/cron/accounts",
-      "schedule": "* * * * *"
+      "requestMethod": "GET"
     },
-    {
+    "monitor-alerts": {
+      "schedule": "* * * * *",
       "path": "/api/cron/alerts",
-      "schedule": "* * * * *"
+      "requestMethod": "GET"
     },
-    {
+    "monitor-digests": {
+      "schedule": "0 6 * * *",
       "path": "/api/cron/digests",
-      "schedule": "0 6 * * *"
+      "requestMethod": "GET"
     },
-    {
+    "monitor-credits": {
+      "schedule": "0 5 * * *",
       "path": "/api/cron/credits",
-      "schedule": "0 5 * * *"
+      "requestMethod": "GET"
     },
-    {
+    "monitor-builds": {
+      "schedule": "*/5 * * * *",
       "path": "/api/cron/builds",
-      "schedule": "*/5 * * * *"
+      "requestMethod": "GET"
     },
-    {
+    "monitor-contact": {
+      "schedule": "0 * * * *",
       "path": "/api/cron/contact",
-      "schedule": "0 * * * *"
+      "requestMethod": "GET"
     }
-  ]
+  }
 }
