@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "fluid": true,
+  "env": { "NODE_OPTIONS": "--experimental-require-module" },
   "framework": "nextjs",
   "git": {
     "deploymentEnabled": {
